@@ -105,6 +105,14 @@ jobs:
           TRAIN=$(echo "$OUT" | grep -oE 'release train [0-9]+\.[0-9]+\.[0-9]+' | head -1 | cut -d' ' -f3)
           echo "train=$TRAIN" >> "$GITHUB_OUTPUT"
 
+      # The build above ran against the pre-train manifests, and codex bakes the package
+      # version into data/snapshot.json at prepare:data time. CI packs with --ignore-scripts,
+      # so prepublishOnly never reruns it, and codex refuses to start when the shipped
+      # snapshot names a different version than the manifest. Regenerate it against the
+      # stamped manifest so the artifact pair can never disagree.
+      - name: Refresh codex bundled data for the stamped version
+        run: bun run --cwd packages/codex prepare:data
+
       # The train publishes the full family, so every packed manifest is verified: the
       # workspace:* → exact-pin rewrite touches every package's tarball each train.
       - name: Verify packed consumer contracts
