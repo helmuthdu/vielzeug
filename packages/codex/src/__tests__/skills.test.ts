@@ -4,7 +4,17 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { installSkills, listBundledSkills, resolveSkillTarget, SKILLS_ROOT, SkillInstallError } from '../skills.js';
+import {
+  checkSkills,
+  installSkills,
+  listBundledSkills,
+  packageVersion,
+  readInstalledSkillVersion,
+  resolveSkillTarget,
+  SKILLS_ROOT,
+  SkillInstallError,
+  stampSkillMarkdown,
+} from '../skills.js';
 
 let root: string;
 let source: string;
@@ -54,20 +64,60 @@ describe('resolveSkillTarget()', () => {
   });
 });
 
+describe('stampSkillMarkdown()', () => {
+  it('adds metadata.codex-version to frontmatter', () => {
+    const stamped = stampSkillMarkdown('---\nname: demo\n---\nbody', '1.2.3');
+
+    expect(stamped).toContain('metadata:');
+    expect(stamped).toContain('codex-version: "1.2.3"');
+    expect(stamped.endsWith('body')).toBe(true);
+  });
+});
+
+describe('checkSkills()', () => {
+  it('reports missing and outdated installs', () => {
+    writeSkill('vielzeug');
+    const cwd = join(root, 'project');
+    mkdirSync(join(cwd, '.agents/skills/vielzeug'), { recursive: true });
+    writeFileSync(
+      join(cwd, '.agents/skills/vielzeug/SKILL.md'),
+      stampSkillMarkdown('---\nname: vielzeug\n---\n', '0.0.1'),
+    );
+
+    expect(checkSkills({ cwd, source })).toEqual([
+      {
+        expectedVersion: packageVersion(),
+        installedVersion: '0.0.1',
+        name: 'vielzeug',
+        path: join(cwd, '.agents/skills/vielzeug'),
+        status: 'outdated',
+      },
+    ]);
+
+    rmSync(join(cwd, '.agents/skills/vielzeug'), { force: true, recursive: true });
+    expect(checkSkills({ cwd, source })).toEqual([
+      { expectedVersion: packageVersion(), name: 'vielzeug', status: 'missing' },
+    ]);
+  });
+});
+
 describe('installSkills()', () => {
-  it('copies every bundled skill into the autodetected target', () => {
-    writeSkill('vielzeug', 'skill body');
+  it('copies every bundled skill into the autodetected target and stamps codex-version', () => {
+    writeSkill('vielzeug');
     const cwd = join(root, 'project');
     mkdirSync(cwd);
 
     const installed = installSkills({ cwd, source });
 
     expect(installed).toEqual([{ name: 'vielzeug', path: join(cwd, '.agents/skills/vielzeug') }]);
-    expect(readFileSync(join(cwd, '.agents/skills/vielzeug/SKILL.md'), 'utf8')).toBe('skill body');
+    const skillBody = readFileSync(join(cwd, '.agents/skills/vielzeug/SKILL.md'), 'utf8');
+
+    expect(skillBody).toContain(`codex-version: "${packageVersion()}"`);
+    expect(readInstalledSkillVersion(join(cwd, '.agents/skills/vielzeug/SKILL.md'))).toBe(packageVersion());
   });
 
   it('refuses to overwrite without force and overwrites with it', () => {
-    writeSkill('vielzeug', 'new');
+    writeSkill('vielzeug', '---\nname: vielzeug\n---\nnew\n');
     const cwd = join(root, 'project');
     mkdirSync(join(cwd, '.github/skills/vielzeug'), { recursive: true });
     writeFileSync(join(cwd, '.github/skills/vielzeug/SKILL.md'), 'old');
@@ -77,7 +127,9 @@ describe('installSkills()', () => {
 
     installSkills({ cwd, force: true, source });
 
-    expect(readFileSync(join(cwd, '.github/skills/vielzeug/SKILL.md'), 'utf8')).toBe('new');
+    expect(readFileSync(join(cwd, '.github/skills/vielzeug/SKILL.md'), 'utf8')).toContain(
+      `codex-version: "${packageVersion()}"`,
+    );
   });
 
   it('fails when the source has no skills', () => {

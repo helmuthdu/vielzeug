@@ -8,17 +8,20 @@ description: MCP server factory, local HTTP host, and error APIs.
 ## Package Entry Point
 
 `@vielzeug/codex` is an executable tool first: the CLI and the MCP server are the product. The
-library surface is intentionally minimal — the server factory, the HTTP host, and the error type,
-all from the single root entry point. The catalog, the snapshot loader, and the tool tables are
-internal and may change without notice (`verify-exports.mjs` fails the build if they leak out).
+library surface is intentionally minimal — the server factory, the loopback HTTP host, the
+snapshot loader, and the error type, all from the single root entry point. The catalog and the
+tool tables are internal and may change without notice (`verify-exports.mjs` fails the build if
+they leak out).
 
 ## API Overview
 
-| Symbol              | Purpose                                     | Execution mode | Common gotcha                            |
-| ------------------- | ------------------------------------------- | -------------- | ---------------------------------------- |
-| `createCodexServer` | MCP server factory over a snapshot          | Sync           | Loads the bundled snapshot by default    |
-| `startHttpHost`     | Loopback Streamable HTTP host               | Async          | HTTP remains local-only                  |
-| `CodexError`        | Base class for every codex-originated error | —              | Snapshot and host failures both subclass |
+| Symbol                | Purpose                                     | Execution mode | Common gotcha                            |
+| --------------------- | ------------------------------------------- | -------------- | ---------------------------------------- |
+| `createCodexServer`   | MCP server factory over a snapshot          | Sync           | Loads the bundled snapshot by default    |
+| `loadSnapshot`        | Read and version-check `snapshot.json`      | Sync           | Refuses a version mismatch               |
+| `bundledSnapshotPath` | Path to the npm-shipped snapshot file       | Sync           | Used as the default for `loadSnapshot`   |
+| `startHttpHost`       | Loopback Streamable HTTP host               | Async          | HTTP remains local-only                  |
+| `CodexError`          | Base class for every codex-originated error | —              | Snapshot and host failures both subclass |
 
 ## `createCodexServer`
 
@@ -48,6 +51,24 @@ const server = createCodexServer();
 await server.connect(new StdioServerTransport());
 ```
 
+## `loadSnapshot`
+
+```ts
+loadSnapshot(file?: string): Snapshot;
+bundledSnapshotPath(): string;
+```
+
+Reads one `snapshot.json` (or a directory containing it) and refuses to return it when
+`snapshot.version` does not match the installed codex package version. `bundledSnapshotPath()`
+returns the default file path inside the npm package.
+
+```ts
+import { bundledSnapshotPath, createCodexServer, loadSnapshot } from '@vielzeug/codex';
+
+const snapshot = loadSnapshot();
+const server = createCodexServer({ snapshot });
+```
+
 ## `startHttpHost`
 
 ```ts
@@ -67,13 +88,13 @@ JSON file yourself, or hold one `Snapshot` object) and hand the same object to e
 the CLI does:
 
 ```ts
-import { readFileSync } from 'node:fs';
+import { createCodexServer, loadSnapshot, startHttpHost } from '@vielzeug/codex';
 
-const snapshot = JSON.parse(readFileSync('data/snapshot.json', 'utf8'));
+const snapshot = loadSnapshot('data/snapshot.json');
 const host = await startHttpHost({
   createServer: () => createCodexServer({ snapshot }),
   port: 3939,
-  version,
+  version: snapshot.version,
 });
 ```
 

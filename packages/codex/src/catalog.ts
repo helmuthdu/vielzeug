@@ -1,5 +1,14 @@
 import { CodexError } from './errors.js';
-import type { Example, PackageEntry, PackageMeta, RefineComponent, Section, Snapshot, ThemeToken } from './types.js';
+import type {
+  Example,
+  ExportEntry,
+  PackageEntry,
+  PackageMeta,
+  RefineComponent,
+  Section,
+  Snapshot,
+  ThemeToken,
+} from './types.js';
 
 export type CatalogErrorCode = 'INVALID_ARG' | 'NOT_FOUND' | 'UNAVAILABLE';
 
@@ -56,10 +65,6 @@ export class Catalog {
     return pkg;
   }
 
-  getPackage(slug: string): PackageEntry {
-    return this.requirePackage(slug);
-  }
-
   getMeta(slug: string): PackageMeta {
     return this.requirePackage(slug).meta;
   }
@@ -101,6 +106,19 @@ export class Catalog {
     return example;
   }
 
+  /** Every package that exports `symbol` under that exact name. */
+  findExports(symbol: string): readonly { entry: ExportEntry; slug: string }[] {
+    const matches: { entry: ExportEntry; slug: string }[] = [];
+
+    for (const pkg of this.packages) {
+      const entry = pkg.exports.find((item) => item.name === symbol);
+
+      if (entry) matches.push({ entry, slug: pkg.meta.slug });
+    }
+
+    return matches;
+  }
+
   getExport(slug: string, symbol: string) {
     const entry = this.requirePackage(slug).exports.find((item) => item.name === symbol);
 
@@ -128,16 +146,37 @@ export class Catalog {
   /**
    * Scores every section of every page. Every term must match inside the section: a term in the
    * heading weighs 3, a body term that is also an export name or keyword 2, a plain body term 1.
-   * The ten best sections win, each reported with its exact location and a snippet.
+   * Exact export-name matches are included. The ten best sections win, each reported with its
+   * exact location and a snippet.
    */
-  search(query: string): SearchHit[] {
+  search(query: string, slug?: string): SearchHit[] {
     const terms = normalise(query).split(/\s+/).filter(Boolean);
 
     if (terms.length === 0) throw new CatalogError('INVALID_ARG', 'query: required non-empty string.');
 
+    const packages = slug ? [this.requirePackage(slug)] : this.packages;
     const hits: SearchHit[] = [];
 
-    for (const pkg of this.packages) {
+    if (terms.length === 1) {
+      const term = terms[0];
+
+      for (const pkg of packages) {
+        for (const entry of pkg.exports) {
+          if (normalise(entry.name) !== term) continue;
+
+          hits.push({
+            heading: entry.name,
+            page: 'api',
+            score: 10,
+            section: headingSlug(entry.name),
+            slug: pkg.meta.slug,
+            snippet: entry.doc ?? `${entry.kind} export ${entry.name}`,
+          });
+        }
+      }
+    }
+
+    for (const pkg of packages) {
       const names = normalise(
         `${pkg.exports.map((entry) => entry.name).join(' ')} ${pkg.meta.keywords.join(' ')} ${pkg.meta.related.join(' ')}`,
       );

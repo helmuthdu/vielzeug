@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { Catalog } from '../catalog.js';
 import { packageTools } from '../tools/packages.js';
 import { refineTools } from '../tools/refine.js';
+import { parseArgs } from '../tools/schema.js';
 import type { ToolDefinition } from '../tools/shared.js';
-import { snapshotFixture } from './fixtures.js';
+import { demoPackage, snapshotFixture } from './fixtures.js';
 
 const catalog = new Catalog(snapshotFixture());
 
@@ -34,6 +35,7 @@ describe('MCP tool surface', () => {
 
     for (const item of [...packageTools, ...refineTools]) {
       expect(item.inputSchema.additionalProperties).toBe(false);
+      expect(item.title.length).toBeGreaterThan(0);
       expect(Object.keys(item.inputSchema.properties)).not.toContain('packageSlug');
     }
   });
@@ -69,7 +71,7 @@ describe('package tools', () => {
     ]);
   });
 
-  it('summarises a package with pages, examples, and export names', () => {
+  it('summarises a package with pages, examples, and export metadata', () => {
     const summary = tool('get-package').execute({ slug: 'demo' }, catalog) as Record<string, unknown>;
 
     expect(summary.pages).toEqual([
@@ -77,7 +79,10 @@ describe('package tools', () => {
       { page: 'index', title: 'Demo package' },
     ]);
     expect(summary.examples).toEqual([{ id: 'basic', name: 'Basic' }]);
-    expect(summary.exports).toEqual(['signal', 'spring']);
+    expect(summary.exports).toEqual([
+      { doc: 'Create reactive state.', kind: 'function', name: 'signal' },
+      { kind: 'function', name: 'spring' },
+    ]);
     expect((summary.meta as { slug: string }).slug).toBe('demo');
   });
 
@@ -88,12 +93,30 @@ describe('package tools', () => {
 
   it('serves example code and checker-resolved signatures', () => {
     expect(tool('get-example').execute({ exampleId: 'basic', slug: 'demo' }, catalog)).toBe('const s = signal(1)');
-    expect(tool('get-type-signature').execute({ slug: 'demo', symbol: 'signal' }, catalog)).toEqual({
-      doc: 'Create reactive state.',
-      kind: 'function',
-      name: 'signal',
-      signature: 'export function signal<T>(value: T): Signal<T>',
-    });
+    expect(tool('get-type-signature').execute({ slug: 'demo', symbol: 'signal' }, catalog)).toBe(
+      'export function signal<T>(value: T): Signal<T>',
+    );
+    expect(tool('get-type-signature').execute({ symbol: 'signal' }, catalog)).toBe(
+      'export function signal<T>(value: T): Signal<T>',
+    );
+  });
+
+  it('rejects ambiguous cross-package symbol lookups', () => {
+    const ambiguous = new Catalog(
+      snapshotFixture({
+        packages: [
+          demoPackage,
+          {
+            ...demoPackage,
+            meta: { ...demoPackage.meta, name: '@vielzeug/other', slug: 'other' },
+          },
+        ],
+      }),
+    );
+
+    expect(() => tool('get-type-signature').execute({ symbol: 'signal' }, ambiguous)).toThrow(
+      expect.objectContaining({ code: 'INVALID_ARG', message: expect.stringContaining('multiple packages') }),
+    );
   });
 
   it('returns located, ranked search hits', () => {
@@ -103,14 +126,26 @@ describe('package tools', () => {
     expect(hits[0]).not.toHaveProperty('score');
   });
 
+  it('returns exact export-name matches and honours an optional slug filter', () => {
+    const byExport = tool('search').execute({ query: 'signal' }, catalog) as Array<Record<string, unknown>>;
+
+    expect(byExport[0]).toMatchObject({ heading: 'signal', page: 'api', slug: 'demo' });
+
+    const scoped = tool('search').execute({ query: 'signals', slug: 'demo' }, catalog) as Array<
+      Record<string, unknown>
+    >;
+
+    expect(scoped.every((hit) => hit.slug === 'demo')).toBe(true);
+  });
+
   it('rejects invalid and unknown arguments before catalog access', () => {
-    expect(() => tool('get-docs').execute({ page: 'api', slug: 1 }, catalog)).toThrow(
+    expect(() => parseArgs(tool('get-docs').inputSchema, { page: 'api', slug: 1 })).toThrow(
       expect.objectContaining({ code: 'INVALID_ARG', message: 'slug: must be a string.' }),
     );
-    expect(() => tool('search').execute({ query: '' }, catalog)).toThrow(
+    expect(() => parseArgs(tool('search').inputSchema, { query: '' })).toThrow(
       expect.objectContaining({ code: 'INVALID_ARG', message: 'query: required non-empty string.' }),
     );
-    expect(() => tool('get-docs').execute({ pgae: 'api', slug: 'demo' }, catalog)).toThrow(
+    expect(() => parseArgs(tool('get-docs').inputSchema, { pgae: 'api', slug: 'demo' })).toThrow(
       expect.objectContaining({ code: 'INVALID_ARG', message: 'pgae: unknown argument.' }),
     );
   });
@@ -127,7 +162,7 @@ describe('refine tools', () => {
     expect(tool('refine-get-tokens').execute({ filter: '--SPACE' }, catalog)).toEqual([
       { comment: 'Base spacing unit', name: '--space-100', value: '0.25rem' },
     ]);
-    expect(tool('refine-get-tokens').execute({}, catalog)).toHaveLength(2);
+    expect(tool('refine-get-tokens').execute({ filter: '' }, catalog)).toHaveLength(2);
   });
 
   it('validates every ore-* tag in a fragment, flagging unknown tags, attributes, and enum values', () => {

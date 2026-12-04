@@ -64,8 +64,15 @@ describe('catalog', () => {
     expect(() => catalog().getComponent('ore-missing')).toThrow('Component "ore-missing" not found');
   });
 
-  it('requires every term inside one section and ranks heading matches first', () => {
+  it('prefers exact export-name matches for single-term queries', () => {
     const hits = catalog().search('signal');
+
+    expect(hits[0]).toMatchObject({ heading: 'signal', page: 'api', slug: 'demo' });
+    expect(hits[0].snippet).toContain('reactive');
+  });
+
+  it('requires every term inside one section and ranks heading matches first', () => {
+    const hits = catalog().search('signals');
 
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0].slug).toBe('demo');

@@ -14,8 +14,8 @@ description: Generic and Refine tool tables generated from the compiled tool reg
 | `get-package`        | `slug`                     | Read metadata for one package: docs pages, example ids, and export names.   |
 | `get-docs`           | `page`, `section?`, `slug` | Read one documentation page as Markdown, optionally just one section of it. |
 | `get-example`        | `exampleId`, `slug`        | Read one runnable REPL example.                                             |
-| `get-type-signature` | `slug`, `symbol`           | Read one exported TypeScript declaration with its JSDoc.                    |
-| `search`             | `query`                    | Search all docs by section.                                                 |
+| `get-type-signature` | `slug?`, `symbol`          | Read one exported TypeScript declaration with its JSDoc.                    |
+| `search`             | `query`, `slug?`           | Search all docs by section.                                                 |
 <!-- TOOLS:GENERIC:END -->
 
 ## Refine Tools

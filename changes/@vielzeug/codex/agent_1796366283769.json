@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Improve MCP tool DX, export loadSnapshot, and refresh the bundled agent skill",
+      "packageName": "@vielzeug/codex",
+      "type": "minor"
+    }
+  ],
+  "email": "agent@vielzeug",
+  "packageName": "@vielzeug/codex"
+}

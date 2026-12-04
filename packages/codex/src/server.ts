@@ -28,7 +28,7 @@ export function createCodexServer(options: CodexServerOptions = {}): Server {
     { name: 'vielzeug', version: snapshot.version },
     {
       capabilities: { tools: {} },
-      instructions: `Answers about @vielzeug/* packages, generated from codex snapshot ${snapshot.version}. Compare this version with the @vielzeug/* versions installed in the project before recommending APIs. Start with list-packages or search; use get-docs with a section to fetch compact answers.`,
+      instructions: `Answers about @vielzeug/* packages, generated from codex snapshot ${snapshot.version}. The bundled vielzeug agent skill matches this version when installed with "codex skills install". Compare this version with the @vielzeug/* versions installed in the project before recommending APIs. Start with list-packages or search; use get-docs with a section to fetch compact answers.`,
     },
   );
 
