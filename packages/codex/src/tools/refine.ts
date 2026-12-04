@@ -1,6 +1,7 @@
-import type { Catalog } from '../catalog.js';
-import { EMPTY_SCHEMA, parseArgs, type ToolSchema } from './schema.js';
-import type { ToolDefinition } from './shared.js';
+import { type Catalog, CatalogError } from '../catalog.js';
+import type { RefineComponent } from '../types.js';
+import { EMPTY_SCHEMA, type ToolSchema } from './schema.js';
+import { defineTool, type ToolDefinition } from './shared.js';
 
 const tag = {
   additionalProperties: false,
@@ -82,15 +83,21 @@ function validateFragment(catalog: Catalog, html: string) {
   const issues: Array<{ message: string; tag: string; type: 'error' }> = [];
 
   for (const opening of parseOpeningTags(html)) {
-    const component = catalog.components.find((item) => item.tag === opening.tag);
+    let component: RefineComponent;
 
-    if (!component) {
-      issues.push({
-        message: `Unknown component <${opening.tag}>. Run refine-list-components for the tag list.`,
-        tag: opening.tag,
-        type: 'error',
-      });
-      continue;
+    try {
+      component = catalog.getComponent(opening.tag);
+    } catch (error) {
+      if (error instanceof CatalogError && error.code === 'NOT_FOUND') {
+        issues.push({
+          message: `Unknown component <${opening.tag}>. Run refine-list-components for the tag list.`,
+          tag: opening.tag,
+          type: 'error',
+        });
+        continue;
+      }
+
+      throw error;
     }
 
     const known = new Map((component.attributes ?? []).map((attr) => [attr.name.toLowerCase(), attr]));
@@ -123,35 +130,39 @@ function validateFragment(catalog: Catalog, html: string) {
   return issues;
 }
 
-export const refineTools: readonly ToolDefinition[] = [
-  {
+export const refineTools = [
+  defineTool({
     description: 'List bundled Refine component tags and descriptions.',
-    execute: (_args, catalog) =>
+    execute: (_input, catalog) =>
       catalog.components.map((component) => ({ description: component.summary ?? '', tagName: component.tag })),
     inputSchema: EMPTY_SCHEMA,
     name: 'refine-list-components',
-  },
-  {
+    title: 'List Refine components',
+  }),
+  defineTool({
     description: 'Read one Refine component declaration.',
-    execute: (args, catalog) => catalog.getComponent(parseArgs(tag, args).tagName),
+    execute: (input, catalog) => catalog.getComponent(input.tagName),
     inputSchema: tag,
     name: 'refine-get-component',
-  },
-  {
+    title: 'Get Refine component',
+  }),
+  defineTool({
     description: 'List Refine theme tokens (custom properties from theme.css) with values and notes.',
-    execute: (args, catalog) => {
-      const filter = parseArgs(tokenFilter, args).filter.toLowerCase();
+    execute: (input, catalog) => {
+      const filter = input.filter.toLowerCase();
 
       return catalog.tokens.filter((token) => !filter || token.name.toLowerCase().startsWith(filter));
     },
     inputSchema: tokenFilter,
     name: 'refine-get-tokens',
-  },
-  {
+    title: 'Get Refine tokens',
+  }),
+  defineTool({
     description:
       "Validate a Refine HTML fragment: unknown ore-* tags, unknown attributes, and values outside each attribute's allowed set, across every opening tag.",
-    execute: (args, catalog) => validateFragment(catalog, parseArgs(usage, args).html),
+    execute: (input, catalog) => validateFragment(catalog, input.html),
     inputSchema: usage,
     name: 'refine-validate-usage',
-  },
-];
+    title: 'Validate Refine usage',
+  }),
+] satisfies readonly ToolDefinition[];

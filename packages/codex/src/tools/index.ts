@@ -1,13 +1,20 @@
 import type { Server, Tool } from '@modelcontextprotocol/server';
 
-import { METHOD_NOT_FOUND, ProtocolError } from '@modelcontextprotocol/server';
+import { METHOD_NOT_FOUND, ProtocolError, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { log } from '../_log.js';
 import { type Catalog, CatalogError } from '../catalog.js';
+import { parseArgs } from './schema.js';
 import type { ToolDefinition } from './shared.js';
+
+const READ_ONLY_TOOL_ANNOTATIONS = {
+  idempotentHint: true,
+  openWorldHint: false,
+  readOnlyHint: true,
+} satisfies ToolAnnotations;
 
 function content(value: unknown) {
   return {
-    content: [{ text: typeof value === 'string' ? value : JSON.stringify(value, null, 2), type: 'text' as const }],
+    content: [{ text: typeof value === 'string' ? value : JSON.stringify(value), type: 'text' as const }],
   };
 }
 
@@ -16,10 +23,12 @@ export function registerTools(server: Server, catalog: Catalog, tools: readonly 
 
   server.setRequestHandler('tools/list', () => ({
     tools: tools.map(
-      ({ description, inputSchema, name }): Tool => ({
+      ({ description, inputSchema, name, title }): Tool => ({
+        annotations: READ_ONLY_TOOL_ANNOTATIONS,
         description,
         inputSchema: inputSchema as unknown as Tool['inputSchema'],
         name,
+        title,
       }),
     ),
   }));
@@ -31,7 +40,7 @@ export function registerTools(server: Server, catalog: Catalog, tools: readonly 
     const started = Date.now();
 
     try {
-      const result = tool.execute(request.params.arguments ?? {}, catalog);
+      const result = tool.execute(parseArgs(tool.inputSchema, request.params.arguments ?? {}), catalog);
 
       if (debug) log(`${tool.name} ${Date.now() - started}ms`);
 

@@ -4,6 +4,24 @@ title: Codex Migration
 
 # Codex Migration
 
+## Breaking Changes Since 26.11.33
+
+MCP clients that parsed tool JSON should adjust for leaner outputs and richer metadata.
+
+**MCP tool results.** `get-type-signature` returns the signature as plain text (the declaration
+string), not a JSON object with `name`, `kind`, and `doc`. `get-package` `exports` entries are
+objects `{ name, kind, doc? }` instead of bare symbol strings. `get-type-signature` accepts an
+optional `slug`; omit it to resolve a symbol across all packages (ambiguous names return an
+`INVALID_ARG` error listing the candidate slugs). `search` accepts an optional `slug` filter and
+returns exact export-name hits for single-term queries.
+
+**Library exports.** `loadSnapshot` and `bundledSnapshotPath` are public again. Prefer
+`loadSnapshot()` over hand-parsing JSON so the version guard stays in effect.
+
+**Agent skill.** `codex skills install` stamps `metadata.codex-version` into the installed
+`SKILL.md`. Run `codex skills install --check` to see whether the project's copy matches the
+running codex version.
+
 ## Breaking Changes Since 26.11.24
 
 One snapshot file, ten tools, one `slug` parameter.

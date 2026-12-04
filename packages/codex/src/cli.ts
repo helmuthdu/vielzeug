@@ -9,7 +9,7 @@ import { log } from './_log.js';
 import { CodexError } from './errors.js';
 import { startHttpHost } from './http.js';
 import { createCodexServer } from './server.js';
-import { installSkills, SKILL_TARGET_CANDIDATES } from './skills.js';
+import { checkSkills, installSkills, SKILL_TARGET_CANDIDATES } from './skills.js';
 import { loadSnapshot } from './snapshot.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -44,6 +44,7 @@ function usage(): void {
       '  skills install      Copy the bundled agent skill(s) into the project.',
       `  --target=<directory> Skills directory. Default: first existing of ${SKILL_TARGET_CANDIDATES.join(', ')}.`,
       '  --force             Overwrite an already installed skill.',
+      '  --check             Report whether installed skills match this codex version (exit 1 when not).',
     ].join('\n'),
   );
 }
@@ -59,9 +60,32 @@ function runSkills(argv: readonly string[]): number {
 
   const { values } = parseArgs({
     args: rest,
-    options: { force: { type: 'boolean' }, target: { type: 'string' } },
+    options: { check: { type: 'boolean' }, force: { type: 'boolean' }, target: { type: 'string' } },
     strict: true,
   });
+
+  if (values.check) {
+    const results = checkSkills({ target: values.target });
+    let exit = 0;
+
+    for (const result of results) {
+      if (result.status === 'current') {
+        log(`skill "${result.name}" is current (${result.installedVersion})`);
+        continue;
+      }
+
+      exit = 1;
+      if (result.status === 'missing')
+        log(`skill "${result.name}" is missing (expected codex ${result.expectedVersion})`);
+      else
+        log(
+          `skill "${result.name}" is outdated (installed ${result.installedVersion}, expected codex ${result.expectedVersion})`,
+        );
+    }
+
+    return exit;
+  }
+
   const installed = installSkills({ force: values.force, target: values.target });
 
   for (const skill of installed) log(`installed skill "${skill.name}" → ${skill.path}`);

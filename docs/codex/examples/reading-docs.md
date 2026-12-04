@@ -41,7 +41,7 @@ When you only need a symbol's declaration rather than prose, use `get-type-signa
 
 - `page` is a docs path, not one of a fixed enum: check `pages` from `get-package` for what exists.
 - The returned content is raw Markdown, not HTML.
-- `get-type-signature` only finds symbols exported from the package's `src/index.ts`; it never matches `Object.prototype` names like `"toString"`.
+- `get-type-signature` only finds symbols exported from the package's `src/index.ts`; it never matches `Object.prototype` names like `"toString"`. Omit `slug` to resolve a symbol across packages (ambiguous names list the candidate slugs).
 - An unknown `section` returns `isError: true` with the page's section headings listed: pick one and retry.
 
 ### Related
