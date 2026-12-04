@@ -6,6 +6,20 @@
           {
             "author": "release-train",
             "comment": "chore: align with CalVer lockstep trains: no code change this train",
+            "commit": "57a188a025a801be41f1444cb85443a2b1df83d8"
+          }
+        ]
+      },
+      "date": "Fri, 04 Dec 2026 08:16:58 GMT",
+      "tag": "@vielzeug/dnd_v26.12.0",
+      "version": "26.12.0"
+    },
+    {
+      "comments": {
+        "patch": [
+          {
+            "author": "release-train",
+            "comment": "chore: align with CalVer lockstep trains: no code change this train",
             "commit": "383880179d038df2c793377621ac124dbfc5db4c"
           }
         ]

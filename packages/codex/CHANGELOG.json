@@ -2,6 +2,20 @@
   "entries": [
     {
       "comments": {
+        "minor": [
+          {
+            "author": "agent@vielzeug",
+            "comment": "Improve MCP tool DX, export loadSnapshot, and refresh the bundled agent skill",
+            "commit": "57a188a025a801be41f1444cb85443a2b1df83d8"
+          }
+        ]
+      },
+      "date": "Fri, 04 Dec 2026 08:16:58 GMT",
+      "tag": "@vielzeug/codex_v26.12.0",
+      "version": "26.12.0"
+    },
+    {
+      "comments": {
         "patch": [
           {
             "author": "release-train",
