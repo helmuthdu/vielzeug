@@ -30,6 +30,7 @@ await eventually(() => expect(view.get('.status').textContent).toBe('Saved'), {
 - `walkFlatTree()` traverses descendants across slot boundaries in jsdom.
 - `installFormInternalsPolyfill()` supplies jsdom form-association behavior and returns a cleanup function.
 - `within()`, event helpers, and async waits work with framework-rendered or vanilla DOM.
+- `getByText()` / `queryByText()` use trimmed **exact** `textContent` equality (not substrings or regex); narrow with a selector when needed.
 
 ## Documentation
 

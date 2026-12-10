@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Document that getByText()/queryByText() match trimmed exact textContent, with a closed-shadow-root query test.",
+      "packageName": "@vielzeug/assay",
+      "type": "patch"
+    }
+  ],
+  "email": "agent@vielzeug",
+  "packageName": "@vielzeug/assay"
+}

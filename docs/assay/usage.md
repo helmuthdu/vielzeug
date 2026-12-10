@@ -25,6 +25,10 @@ expect(view.getByTestId('summary').textContent).toContain('Complete');
 `get()`, `getByText()`, and `getByTestId()` throw `AssayQueryError` with the lookup and a bounded rendering of the
 scoped DOM. This keeps a failed required lookup diagnosable without non-null assertions.
 
+`getByText()` and `queryByText()` compare the argument to the element's trimmed `textContent` as a whole string. They
+do not match substrings, regular expressions, or text distributed across nested nodes unless that full string is what
+`textContent` returns.
+
 Use the cross-boundary helpers for custom elements:
 
 ```ts
