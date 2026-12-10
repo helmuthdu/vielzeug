@@ -74,6 +74,14 @@ describe('queryInShadow() / queryAllInShadow() / queryPart()', () => {
     expect(queryAllInShadow(host, '.a')).toEqual([]);
   });
 
+  it('returns null/empty when the shadow root is closed', () => {
+    const host = document.createElement('div');
+    host.attachShadow({ mode: 'closed' }).innerHTML = '<button class="a">Hidden</button>';
+
+    expect(queryInShadow(host, '.a')).toBeNull();
+    expect(queryAllInShadow(host, '.a')).toEqual([]);
+  });
+
   it('queryPart() matches a part token', () => {
     const host = document.createElement('div');
     const shadow = host.attachShadow({ mode: 'open' });
