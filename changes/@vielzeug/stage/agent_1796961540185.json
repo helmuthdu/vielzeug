@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "feat: `onTransform: 'reuse'` keeps a costly layer's bitmap while the transform changes",
+      "packageName": "@vielzeug/stage",
+      "type": "minor"
+    }
+  ],
+  "email": "agent@vielzeug",
+  "packageName": "@vielzeug/stage"
+}

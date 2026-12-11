@@ -501,4 +501,84 @@ describe('createStage', () => {
       await expect(stage.toBlob({ region: { height: 10, width: 10, x: 0, y: 0 } })).rejects.toThrow(/disposed/i);
     });
   });
+
+  describe("onTransform: 'reuse'", () => {
+    function makeReuseStage() {
+      const canvas = makeCanvas();
+      const { scheduler, flush } = makeScheduler();
+      const ground = vi.fn();
+      const tokens = vi.fn();
+      const surfaces: FakeSurface[] = [];
+      const stage = createStage(canvas, {
+        createSurface: (w, h) => {
+          const surface = makeSurface(w, h);
+          surfaces.push(surface);
+          return surface;
+        },
+        dpr: 2,
+        height: 100,
+        layers: [
+          { id: 'ground', onTransform: 'reuse', paint: ground },
+          { id: 'tokens', paint: tokens },
+        ],
+        scheduler,
+        width: 200,
+      });
+      stage.setTransform([1, 0, 0, 1, 0, 0]);
+      flush(16);
+      return { canvas, flush, ground, stage, surfaces, tokens };
+    }
+
+    it('paints a margin around the view and composites it in place', () => {
+      const { canvas, ground, surfaces } = makeReuseStage();
+
+      expect(surfaces[0]).toMatchObject({ height: 300, width: 600 });
+      expect(ground.mock.calls[0][1]).toMatchObject({
+        matrix: [1, 0, 0, 1, 50, 25],
+        visibleRect: { height: 150, width: 300, x: -50, y: -25 },
+      });
+      expect(canvas.ctx.calls.find((call) => call.name === 'drawImage')?.args.slice(1)).toEqual([-100, -50]);
+    });
+
+    it('moves the painted bitmap while the transform changes, then paints it once settled', () => {
+      const { canvas, flush, ground, stage, tokens } = makeReuseStage();
+
+      stage.setTransform([1, 0, 0, 1, 10, 5]);
+      flush(32);
+      expect(ground).toHaveBeenCalledTimes(1);
+      expect(tokens).toHaveBeenCalledTimes(2);
+      // Margin of 50×25 CSS px, moved by 10×5, at dpr 2.
+      expect(canvas.ctx.calls.filter((call) => call.name === 'setTransform').map((call) => call.args)).toContainEqual([
+        1, 0, 0, 1, -80, -40,
+      ]);
+
+      flush(64);
+      expect(ground).toHaveBeenCalledTimes(1);
+      flush(200);
+      expect(ground).toHaveBeenCalledTimes(2);
+      expect(tokens).toHaveBeenCalledTimes(2);
+    });
+
+    it('paints at once when the view leaves the bitmap or zooms past it', () => {
+      const { flush, ground, stage } = makeReuseStage();
+
+      stage.setTransform([1, 0, 0, 1, 60, 0]);
+      flush(32);
+      expect(ground).toHaveBeenCalledTimes(2);
+      stage.setTransform([2, 0, 0, 2, 60, 0]);
+      flush(48);
+      expect(ground).toHaveBeenCalledTimes(3);
+    });
+
+    it('paints at once on invalidate() and on a synchronous render()', () => {
+      const { flush, ground, stage } = makeReuseStage();
+
+      stage.setTransform([1, 0, 0, 1, 10, 0]);
+      stage.invalidate('ground');
+      flush(32);
+      expect(ground).toHaveBeenCalledTimes(2);
+      stage.setTransform([1, 0, 0, 1, 20, 0]);
+      expect(stage.render().repainted).toContain('ground');
+    });
+  });
 });

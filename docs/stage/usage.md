@@ -44,6 +44,17 @@ canvas.addEventListener('wheel', (event) => {
 
 `setTransform()` invalidates every layer — the cached world-space surfaces are no longer valid at the new transform. Compositing stays cheap (one `drawImage` per layer); only the paint callbacks re-run.
 
+For a layer that is costly to paint and depends only on the world, set `onTransform: 'reuse'`. The stage then paints it with a margin around the view and moves that bitmap while the transform changes, so a pan costs one `drawImage`. It paints the layer again once the transform has been still for a moment, or as soon as the view leaves the bitmap or zooms well past it. `invalidate()` still repaints it on the next frame, and `render()` and `toBlob()` always use a fresh paint.
+
+```ts
+layers: [
+  { id: 'terrain', onTransform: 'reuse', paint: (ctx, { visibleRect }) => drawTerrain(ctx, visibleRect) },
+  { id: 'labels', paint: drawLabels }, // painted every frame the camera moves
+];
+```
+
+Painters of a reused layer must take the view from their `PaintContext`: its `matrix` and `visibleRect` include the margin.
+
 ## Dirty Repaints
 
 Invalidate the smallest unit that changed:

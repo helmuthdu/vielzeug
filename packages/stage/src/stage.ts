@@ -1,5 +1,6 @@
 import {
   apply,
+  containsRect,
   type FrameScheduler,
   invert,
   type Matrix,
@@ -39,6 +40,13 @@ export type PaintContext = Readonly<{
 export type StageLayerOptions = Readonly<{
   id: string;
   paint: (ctx: CanvasRenderingContext2D, frame: PaintContext) => void;
+  /**
+   * What `setTransform()` does to this layer. `'repaint'` (the default) paints it again every frame the
+   * transform changes. `'reuse'` suits a costly layer that only depends on the world: it is painted
+   * with a margin around the view, its bitmap is moved and scaled while the transform changes, and it
+   * is painted again once the transform settles or the bitmap no longer serves the view.
+   */
+  onTransform?: 'repaint' | 'reuse';
 }>;
 
 export type StageOptions = Readonly<{
@@ -84,7 +92,7 @@ export type StageFrameInfo = Readonly<{
 export type StageController = Readonly<{
   /** Resize the CSS size and DPR; reallocates backing surfaces and invalidates all. */
   resize: (size: Size, dpr?: number) => void;
-  /** Set the world→screen matrix; invalidates all layers. */
+  /** Set the world→screen matrix; invalidates all layers but those with `onTransform: 'reuse'`. */
   setTransform: (matrix: Matrix) => void;
   /** Mark one layer dirty (omit to mark all); schedules a frame. */
   invalidate: (layerId?: string) => void;
@@ -109,7 +117,7 @@ export type Stage = StageController &
     /** Current world→screen matrix (CSS pixels, without DPR). */
     readonly matrix: Matrix;
     readonly visibleRect: Rect;
-    /** Run any pending repaint/composite synchronously; defaults `time` to the scheduler clock. */
+    /** Run any pending repaint/composite synchronously, reused layers included; defaults `time` to the scheduler clock. */
     render: (time?: number) => StageFrameInfo;
   }>;
 
@@ -145,7 +153,19 @@ type LayerRecord = {
   surface: StageSurface | null;
   ctx: CanvasRenderingContext2D | null;
   dirty: boolean;
+  reuse: boolean;
+  /** Reused layers: the matrix the bitmap was painted at (its own CSS pixels) and what it covers. */
+  painted: { matrix: Matrix; margin: Size; rect: Rect; view: Matrix } | null;
 };
+
+/** Reused bitmaps extend past each side of the view by this share of its size. */
+const REUSE_MARGIN = 0.25;
+/** A reused bitmap may be enlarged or reduced by this much before it must be painted again. */
+const REUSE_MAX_SCALE = 1.75;
+/** Reused layers are painted again once the transform has been still this long. */
+const REUSE_SETTLE_MS = 120;
+
+const sameMatrix = (a: Matrix, b: Matrix): boolean => a.every((value, index) => value === b[index]);
 
 /**
  * Creates a retained-mode 2D stage: ordered layers, each with a cached
@@ -173,13 +193,23 @@ export function createStage(
   let matrix: Matrix = [1, 0, 0, 1, 0, 0];
   let frameHandle: number | null = null;
   let pending = false;
+  /** When the transform last changed, on the scheduler's clock. */
+  let movedAt = Number.NEGATIVE_INFINITY;
 
   const layers: LayerRecord[] = [];
   for (const opts of options.layers) {
     if (layers.some((layer) => layer.id === opts.id)) {
       throw new StageConfigError(`Stage layer id "${opts.id}" is already registered.`);
     }
-    layers.push({ ctx: null, dirty: true, id: opts.id, paint: opts.paint, surface: null });
+    layers.push({
+      ctx: null,
+      dirty: true,
+      id: opts.id,
+      paint: opts.paint,
+      painted: null,
+      reuse: opts.onTransform === 'reuse',
+      surface: null,
+    });
   }
 
   const disposeSurface = (layer: LayerRecord): void => {
@@ -190,11 +220,19 @@ export function createStage(
     }
     layer.surface = null;
     layer.ctx = null;
+    layer.painted = null;
   };
 
+  /** A layer's margin in CSS pixels, a whole number of device pixels so a still bitmap stays sharp. */
+  const marginOf = (layer: LayerRecord): Size =>
+    layer.reuse
+      ? { height: Math.round(height * REUSE_MARGIN * dpr) / dpr, width: Math.round(width * REUSE_MARGIN * dpr) / dpr }
+      : { height: 0, width: 0 };
+
   const ensureSurface = (layer: LayerRecord): CanvasRenderingContext2D => {
-    const pw = Math.max(1, Math.round(width * dpr));
-    const ph = Math.max(1, Math.round(height * dpr));
+    const margin = marginOf(layer);
+    const pw = Math.max(1, Math.round(width * dpr)) + Math.round(margin.width * dpr) * 2;
+    const ph = Math.max(1, Math.round(height * dpr)) + Math.round(margin.height * dpr) * 2;
     if (!layer.surface || layer.surface.width !== pw || layer.surface.height !== ph) {
       disposeSurface(layer);
       layer.surface = createSurface(pw, ph);
@@ -208,20 +246,22 @@ export function createStage(
     return layer.ctx as CanvasRenderingContext2D;
   };
 
-  const visibleRect = (): Rect => {
-    const inv = invert(matrix);
+  /** The world-space rect a `width` × `height` view shows at `view`, plus a margin on every side. */
+  const worldRect = (view: Matrix, margin: Size): Rect => {
+    const inv = invert(view);
     if (!inv) return { height, width, x: 0, y: 0 };
     const corners: [Point, Point, Point, Point] = [
-      apply(inv, { x: 0, y: 0 }),
-      apply(inv, { x: width, y: 0 }),
-      apply(inv, { x: 0, y: height }),
-      apply(inv, { x: width, y: height }),
+      apply(inv, { x: -margin.width, y: -margin.height }),
+      apply(inv, { x: width + margin.width, y: -margin.height }),
+      apply(inv, { x: -margin.width, y: height + margin.height }),
+      apply(inv, { x: width + margin.width, y: height + margin.height }),
     ];
     return rectFromPoints(corners);
   };
 
-  const applyWorldTransform = (ctx: CanvasRenderingContext2D): void => {
-    const [a, b, c, d, e, f] = matrix;
+  const visibleRect = (): Rect => worldRect(matrix, { height: 0, width: 0 });
+
+  const applyWorldTransform = (ctx: CanvasRenderingContext2D, [a, b, c, d, e, f]: Matrix): void => {
     ctx.setTransform(dpr * a, dpr * b, dpr * c, dpr * d, dpr * e, dpr * f);
   };
 
@@ -301,23 +341,42 @@ export function createStage(
     }
   };
 
-  const renderFrame = (time: number): StageFrameInfo => {
+  /** Whether a reused layer's bitmap, painted at another transform, can stand in at the current one. */
+  const canReuse = (layer: LayerRecord): boolean => {
+    if (!layer.painted) return false;
+    // A bitmap can only follow the view where the transforms differ by a pan and a zoom both ways alike.
+    const { view } = layer.painted;
+    if (view[1] !== 0 || view[2] !== 0 || matrix[1] !== 0 || matrix[2] !== 0) return false;
+    const x = matrix[0] / view[0];
+    const y = matrix[3] / view[3];
+    const fits = (ratio: number): boolean => ratio >= 1 / REUSE_MAX_SCALE && ratio <= REUSE_MAX_SCALE;
+    return fits(x) && fits(y) && containsRect(layer.painted.rect, visibleRect());
+  };
+
+  const renderFrame = (time: number, settle: boolean): StageFrameInfo => {
     pending = false;
     frameHandle = null;
     if (disposed) return { repainted: [], time };
 
-    const rect = visibleRect();
-    const frame: PaintContext = { dpr, matrix, time, visibleRect: rect };
     const repainted: string[] = [];
+    let waiting = false;
 
     for (const layer of layers) {
+      if (!layer.dirty && layer.painted && !sameMatrix(layer.painted.view, matrix)) {
+        if (settle || scheduler.now() - movedAt >= REUSE_SETTLE_MS || !canReuse(layer)) layer.dirty = true;
+        else waiting = true;
+      }
       if (layer.dirty) {
+        const margin = marginOf(layer);
         const ctx = ensureSurface(layer);
+        const view = multiply(translate(margin.width, margin.height), matrix);
+        const rect = worldRect(matrix, margin);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, layer.surface?.width ?? 0, layer.surface?.height ?? 0);
-        applyWorldTransform(ctx);
-        layer.paint(ctx, frame);
+        applyWorldTransform(ctx, view);
+        layer.paint(ctx, { dpr, matrix: view, time, visibleRect: rect });
         layer.dirty = false;
+        layer.painted = layer.reuse ? { margin, matrix: view, rect, view: matrix } : null;
         repainted.push(layer.id);
       }
     }
@@ -335,22 +394,37 @@ export function createStage(
         screen.fillRect(0, 0, cw, ch);
       }
       for (const layer of layers) {
-        if (layer.surface) {
+        if (!layer.surface) continue;
+        const surface = layer.surface as unknown as CanvasImageSource;
+        if (!layer.painted) {
           // Composite the cached layer at native pixels; canvas is sized pw x ph.
-          screen.drawImage(layer.surface as unknown as CanvasImageSource, 0, 0, pw, ph);
+          screen.drawImage(surface, 0, 0, pw, ph);
+        } else if (sameMatrix(layer.painted.view, matrix)) {
+          const { margin } = layer.painted;
+          screen.drawImage(surface, -Math.round(margin.width * dpr), -Math.round(margin.height * dpr));
+        } else {
+          // Where the bitmap's own pixels land under the transform now in effect.
+          const { matrix: from } = layer.painted;
+          const x = matrix[0] / from[0];
+          const y = matrix[3] / from[3];
+          screen.setTransform(x, 0, 0, y, (matrix[4] - from[4] * x) * dpr, (matrix[5] - from[5] * y) * dpr);
+          screen.drawImage(surface, 0, 0);
+          screen.setTransform(1, 0, 0, 1, 0, 0);
         }
       }
     }
+    // Keep ticking, at the cost of one composite a frame, until the transform has settled.
+    if (waiting) schedule();
     return { repainted, time };
   };
 
-  const schedule = (): void => {
+  function schedule(): void {
     if (disposed || pending) return;
     pending = true;
     frameHandle = scheduler.requestFrame((time) => {
-      if (pending) renderFrame(time);
+      if (pending) renderFrame(time, false);
     });
-  };
+  }
 
   const invalidateAll = (): void => {
     for (const layer of layers) layer.dirty = true;
@@ -411,7 +485,7 @@ export function createStage(
     render(time) {
       if (disposed) return { repainted: [], time: time ?? scheduler.now() };
       cancelFrame();
-      return renderFrame(time ?? scheduler.now());
+      return renderFrame(time ?? scheduler.now(), true);
     },
     resize(size, nextDpr) {
       if (disposed) return;
@@ -431,7 +505,11 @@ export function createStage(
       if (disposed) return;
       requireFiniteMatrix(next);
       matrix = next;
-      invalidateAll();
+      movedAt = scheduler.now();
+      for (const layer of layers) {
+        // A reused layer's next frame decides whether its bitmap still serves the view.
+        if (!layer.reuse || !layer.painted) layer.dirty = true;
+      }
       schedule();
     },
     async toBlob(blobOptions) {
