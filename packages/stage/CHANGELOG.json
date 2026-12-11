@@ -2,6 +2,20 @@
   "entries": [
     {
       "comments": {
+        "minor": [
+          {
+            "author": "agent@vielzeug",
+            "comment": "feat: `onTransform: 'reuse'` keeps a costly layer's bitmap while the transform changes",
+            "commit": "ddf4db419a44b809dc18fb791222c030d4f04a2b"
+          }
+        ]
+      },
+      "date": "Fri, 11 Dec 2026 04:09:52 GMT",
+      "tag": "@vielzeug/stage_v26.12.1",
+      "version": "26.12.1"
+    },
+    {
+      "comments": {
         "patch": [
           {
             "author": "release-train",

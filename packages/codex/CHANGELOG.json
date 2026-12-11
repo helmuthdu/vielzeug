@@ -2,6 +2,20 @@
   "entries": [
     {
       "comments": {
+        "patch": [
+          {
+            "author": "agent@vielzeug",
+            "comment": "chore(codex): refresh bundled docs data",
+            "commit": "ddf4db419a44b809dc18fb791222c030d4f04a2b"
+          }
+        ]
+      },
+      "date": "Fri, 11 Dec 2026 04:09:52 GMT",
+      "tag": "@vielzeug/codex_v26.12.1",
+      "version": "26.12.1"
+    },
+    {
+      "comments": {
         "minor": [
           {
             "author": "agent@vielzeug",

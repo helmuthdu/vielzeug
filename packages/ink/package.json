@@ -1,6 +1,6 @@
 {
   "name": "@vielzeug/ink",
-  "version": "26.12.0",
+  "version": "26.12.1",
   "description": "Causal stroke stabilization, smoothing, speed-based width profiling, and SVG path output",
   "repository": {
     "type": "git",

@@ -1,6 +1,6 @@
 {
   "name": "@vielzeug/sentinel",
-  "version": "26.12.0",
+  "version": "26.12.1",
   "description": "Subscribable snapshots for external browser environment state",
   "repository": {
     "type": "git",

@@ -1,7 +1,14 @@
 # Change Log - @vielzeug/stage
 
-This log was last generated on Fri, 04 Dec 2026 08:16:58 GMT and should not be manually modified.
+This log was last generated on Fri, 11 Dec 2026 04:09:52 GMT and should not be manually modified.
 
+## 26.12.1
+
+Fri, 11 Dec 2026 04:09:52 GMT
+
+### Minor changes
+
+- feat: `onTransform: 'reuse'` keeps a costly layer's bitmap while the transform changes
 ## 26.12.0
 
 Fri, 04 Dec 2026 08:16:58 GMT

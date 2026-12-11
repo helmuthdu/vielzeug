@@ -1,7 +1,14 @@
 # Change Log - @vielzeug/assay
 
-This log was last generated on Fri, 04 Dec 2026 08:16:58 GMT and should not be manually modified.
+This log was last generated on Fri, 11 Dec 2026 04:09:52 GMT and should not be manually modified.
 
+## 26.12.1
+
+Fri, 11 Dec 2026 04:09:52 GMT
+
+### Patches
+
+- Document that getByText()/queryByText() match trimmed exact textContent, with a closed-shadow-root query test.
 ## 26.12.0
 
 Fri, 04 Dec 2026 08:16:58 GMT
