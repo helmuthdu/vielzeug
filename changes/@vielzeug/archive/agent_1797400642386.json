@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Harden archive auth erasure, shared server primitives, and catalog D1 paths from security review.",
+      "packageName": "@vielzeug/archive",
+      "type": "patch"
+    }
+  ],
+  "email": "agent@vielzeug",
+  "packageName": "@vielzeug/archive"
+}

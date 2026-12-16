@@ -1,4 +1,5 @@
 import { s } from '@vielzeug/spell';
+import { isUuid } from '@vielzeug/spell/predicates';
 import {
   ApiError,
   badRequest,
@@ -11,7 +12,6 @@ import {
   queryParams,
   readJsonBody,
 } from '../_server/http';
-import { UUID_RE } from '../_server/uuid';
 import type { ArchiveCollection } from '../collection';
 import {
   ARCHIVE_CONTRACT_VERSION,
@@ -37,6 +37,7 @@ import { forwardPage, forwardPageParams, nextCursor } from './_pagination';
 import { JWT_CLOCK_TOLERANCE_SECONDS, type Publisher, type Session } from './auth';
 import type { ApiConfig, ArchiveWorkerEnv } from './env';
 import {
+  databaseCall,
   likedPublicationsSql,
   likesPageSql,
   listPublicationsSql,
@@ -76,13 +77,6 @@ interface PublicationRow {
   updated_at: string;
 }
 
-async function databaseCall<T>(operation: () => Promise<T>): Promise<T> {
-  try {
-    return await operation();
-  } catch (cause) {
-    throw new ApiError(500, 'internal', 'The service is not available.', { cause, diagnostic: { kind: 'database' } });
-  }
-}
 const first = <T>(env: ArchiveWorkerEnv, sql: string, ...params: (string | number | null)[]) =>
   databaseCall(() =>
     env.DB.prepare(sql)
@@ -224,7 +218,7 @@ export async function listEntries(
   const filters = vocabValues(params, 'filter', collection.filters);
   const tags = vocabValues(params, 'tag', collection.tags);
   const author = params.get('author');
-  if (author !== null && !UUID_RE.test(author)) throw badRequest();
+  if (author !== null && !isUuid(author)) throw badRequest();
 
   const searchMatch = searchMatchFor(params.get('search'));
   const context = entryCursorContext({
@@ -525,7 +519,7 @@ export async function myLikes(request: Request, env: ArchiveWorkerEnv, session: 
   }
   queryParams(new URL(request.url), ['ids']);
   const ids = [...new Set(raw.split(','))];
-  if (ids.length > ARCHIVE_LIMITS.likeStateIds || ids.some((id) => !UUID_RE.test(id))) throw badRequest();
+  if (ids.length > ARCHIVE_LIMITS.likeStateIds || ids.some((id) => !isUuid(id))) throw badRequest();
   if (session.publisher === null) return json(200, { ids: [] }, noStore);
   const bound = likedPublicationsSql(session.publisher.id, ids);
   const rows = await all<{ publication_id: string }>(env, bound.sql, ...bound.parameters);
@@ -617,7 +611,7 @@ export async function publishEntry(
   const tagsJson = JSON.stringify(derivation.tags);
   const results = await databaseCall(() =>
     env.DB.batch([
-      env.DB.prepare(SQL.expireRequests).bind(Date.now()),
+      env.DB.prepare(SQL.expireRequestForKey).bind(owner, name, clientKey, Date.now()),
       env.DB.prepare(SQL.insertPublication).bind(
         uuid(),
         owner,
@@ -779,15 +773,19 @@ export async function setLike(
 ): Promise<Response> {
   const publisher = requirePublisherRow(session);
   if (liked && !config.likesEnabled) throw new ApiError(503, 'likes-disabled', 'Likes are currently disabled.');
-  const row = await first<PublicationRow>(env, SQL.publication, id, collection.name);
-  if (row === null) throw notFound();
   if (liked) {
-    await run(env, SQL.insertLike, publisher.id, now(), id);
+    await run(env, SQL.insertLike, publisher.id, now(), id, collection.name);
   } else {
-    await run(env, SQL.removeLike, id, publisher.id);
+    await run(env, SQL.removeLike, id, publisher.id, collection.name);
   }
   // One consistent snapshot: the count and the viewer's flag read together.
-  const state = await first<{ id: string; like_count: number; liked: number }>(env, SQL.likeState, publisher.id, id);
+  const state = await first<{ id: string; like_count: number; liked: number }>(
+    env,
+    SQL.likeState,
+    publisher.id,
+    id,
+    collection.name,
+  );
   if (state === null) throw notFound();
   const dto = { id: state.id, likeCount: state.like_count, liked: state.liked === 1 };
   const validated = archiveLikeStateSchema.safeParse(dto);

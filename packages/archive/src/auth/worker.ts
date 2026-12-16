@@ -1,3 +1,4 @@
+import { isUuid } from '@vielzeug/spell/predicates';
 import { errors, jwtVerify, SignJWT } from 'jose';
 import { sha256Hex } from '../_crypto';
 import type { ArchiveExecutionContext } from '../_server/execution';
@@ -14,23 +15,23 @@ import {
   toErrorResponse,
   unauthenticated,
 } from '../_server/http';
+import { verifySessionJwt } from '../_server/jwt';
 import { serviceRequest } from '../_server/service';
-import { UUID_RE } from '../_server/uuid';
+import { createTapRegistry } from '../_server/tap';
 import {
   ACCOUNT_HEADER,
   ARCHIVE_OPERATOR_ROLE,
   type ArchiveErrorCode,
   AUTH_SCHEMA_VERSION,
+  archiveAccountSchema,
   archiveAuthHealthSchema,
   archiveErrorResponseSchema,
-  isWellFormedText,
   OPERATOR_SESSION_MAX_AGE_SECONDS,
   PUBLISHER_HEADER,
   REQUEST_MARKER_HEADER,
   SESSION_COOKIE_NAME,
   SESSION_MAX_AGE_SECONDS,
   sessionCookieValue,
-  uuidSchema,
 } from '../contract';
 import { confirmationPage, escapeHtml } from './_confirmation';
 import { type AuthConfig, type AuthWorkerEnv, authConfig, isWellFormedEmail } from './config';
@@ -139,8 +140,6 @@ const TOKEN_BYTES = 32;
 const LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const DEVICE_CHALLENGE = /^[a-f0-9]{64}$/;
 const DEVICE_APPROVAL = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-const SUBJECT_MAX = 256;
-const CLOCK_TOLERANCE_SECONDS = 5;
 
 const randomToken = (): string =>
   btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))))
@@ -214,31 +213,13 @@ async function requireSession(
   const token = sessionToken(request);
   if (token === null) throw unauthenticated();
   try {
-    const { payload } = await jwtVerify(token, config.verifier, {
-      algorithms: ['RS256'],
+    const { sessionVersion, subject } = await verifySessionJwt(token, config.verifier, {
       audience: config.audience,
-      clockTolerance: CLOCK_TOLERANCE_SECONDS,
       issuer: config.issuer,
-      maxTokenAge: SESSION_MAX_AGE_SECONDS,
-      requiredClaims: ['sub', 'iss', 'aud', 'iat', 'exp', 'sessionVersion'],
     });
-    const subject = payload.sub ?? '';
-    if (subject.length === 0 || subject.length > SUBJECT_MAX || !isWellFormedText(subject)) throw unauthenticated();
-    const version = payload.sessionVersion;
-    if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) throw unauthenticated();
-    if (typeof payload.iat !== 'number' || payload.iat > Date.now() / 1000 + CLOCK_TOLERANCE_SECONDS)
-      throw unauthenticated();
-    if (
-      Array.isArray(payload.roles) &&
-      payload.roles.includes(ARCHIVE_OPERATOR_ROLE) &&
-      (typeof payload.exp !== 'number' ||
-        payload.exp - payload.iat > OPERATOR_SESSION_MAX_AGE_SECONDS ||
-        Date.now() / 1000 - payload.iat > OPERATOR_SESSION_MAX_AGE_SECONDS + CLOCK_TOLERANCE_SECONDS)
-    )
-      throw unauthenticated();
     const account = await readAccount(env.AUTH_DB, subject);
-    if (account === null || account.session_version !== version) throw unauthenticated();
-    return { sessionVersion: version, subject, token };
+    if (account === null || account.session_version !== sessionVersion) throw unauthenticated();
+    return { sessionVersion, subject, token };
   } catch (error) {
     if (error instanceof errors.JOSEError) throw unauthenticated();
     throw error;
@@ -302,7 +283,7 @@ async function handleSignIn(
     throw new ApiError(429, 'rate-limited', 'Too many sign-in emails. Try again later.', { retryAfterSeconds });
   }
   const token = randomToken();
-  const tokenHash = await sha256Hex(token);
+  const tokenHash = await sha256Hex(device ? `device-link:${token}` : token);
   await insertToken(env.AUTH_DB, tokenHash, user.id, nowMs);
   try {
     const approval = device
@@ -371,7 +352,14 @@ async function handleDeviceApprove(request: Request, env: AuthWorkerEnv, config:
       nonce: randomToken(),
       token,
     });
-  if (!(await approveDevice(env.AUTH_DB, await sha256Hex(link), await sha256Hex(`device:${challenge}`), Date.now())))
+  if (
+    !(await approveDevice(
+      env.AUTH_DB,
+      await sha256Hex(`device-link:${link}`),
+      await sha256Hex(`device:${challenge}`),
+      Date.now(),
+    ))
+  )
     throw new ApiError(410, 'gone', 'That link has expired or was already used.');
   return new Response(null, { headers: noStore, status: 204 });
 }
@@ -438,11 +426,14 @@ async function handleExport(request: Request, env: AuthWorkerEnv, config: AuthCo
   const { subject } = await requireSession(request, config, env);
   const row = await readAccount(env.AUTH_DB, subject);
   if (row === null) throw unauthenticated();
-  return json(
-    200,
-    { createdAt: row.created_at, email: row.email, id: row.id, lastSignInAt: row.last_sign_in_at },
-    noStore,
-  );
+  const parsed = archiveAccountSchema.safeParse({
+    createdAt: row.created_at,
+    email: row.email,
+    id: row.id,
+    lastSignInAt: row.last_sign_in_at,
+  });
+  if (!parsed.success) throw new AuthOperationError(500, 'internal');
+  return json(200, parsed.data, noStore);
 }
 
 /** Re-serializes a failed catalog response into the public envelope; anything unrecognizable is 503. */
@@ -477,7 +468,7 @@ async function handleErase(request: Request, env: AuthWorkerEnv, config: AuthCon
   const origin = requireMutationGuard(request, config);
   const { subject, token } = await requireSession(request, config, env);
   const account = request.headers.get(ACCOUNT_HEADER);
-  if (account === null || !uuidSchema.safeParse(account).success) throw badRequest();
+  if (account === null || !isUuid(account)) throw badRequest();
   if (account !== subject) {
     throw new ApiError(409, 'account-changed', 'The signed-in account changed since this request was prepared.');
   }
@@ -486,9 +477,11 @@ async function handleErase(request: Request, env: AuthWorkerEnv, config: AuthCon
     origin,
     [REQUEST_MARKER_HEADER]: '1',
   });
+  const ip = request.headers.get('cf-connecting-ip');
+  if (ip !== null) headers.set('cf-connecting-ip', ip);
   const publisher = request.headers.get(PUBLISHER_HEADER);
   if (publisher !== null) {
-    if (!UUID_RE.test(publisher)) throw badRequest();
+    if (!isUuid(publisher)) throw badRequest();
     headers.set(PUBLISHER_HEADER, publisher);
   }
   let archived: Response;
@@ -519,7 +512,7 @@ async function handleSignOutAll(request: Request, env: AuthWorkerEnv, config: Au
   requireMutationGuard(request, config);
   const { subject, sessionVersion } = await requireSession(request, config, env);
   const account = request.headers.get(ACCOUNT_HEADER);
-  if (account === null || !uuidSchema.safeParse(account).success) throw badRequest();
+  if (account === null || !isUuid(account)) throw badRequest();
   if (account !== subject)
     throw new ApiError(409, 'account-changed', 'The signed-in account changed since this request was prepared.');
   if ((await revokeSessions(env.AUTH_DB, subject, sessionVersion)) === null) throw unauthenticated();
@@ -618,16 +611,7 @@ const diagnostic = (error: unknown): AuthDiagnostic =>
  * where links and redirects land.
  */
 export function createAuthWorker<E extends AuthWorkerEnv>(): AuthWorkerHandler<E> {
-  const tappers = new Set<(event: AuthEvent) => void>();
-  const emit = (event: AuthEvent): void => {
-    for (const handler of tappers) {
-      try {
-        handler(event);
-      } catch {
-        // Observers never change request or scheduled outcomes.
-      }
-    }
-  };
+  const { emit, hasListeners, tap } = createTapRegistry<AuthEvent>();
   return {
     async fetch(request: Request, env: E): Promise<Response> {
       const requestId = crypto.randomUUID();
@@ -669,7 +653,7 @@ export function createAuthWorker<E extends AuthWorkerEnv>(): AuthWorkerHandler<E
           );
         }
       }
-      if (tappers.size > 0) {
+      if (hasListeners()) {
         const routeId = matchRoute(request);
         const code =
           response.status < 400
@@ -730,22 +714,12 @@ export function createAuthWorker<E extends AuthWorkerEnv>(): AuthWorkerHandler<E
       try {
         await authConfig(env);
         const removed = await sweep(env.AUTH_DB, Date.now());
-        if (tappers.size > 0) emit({ removed, status: 'ok', type: 'scheduled' });
+        if (hasListeners()) emit({ removed, status: 'ok', type: 'scheduled' });
       } catch (error) {
-        if (tappers.size > 0) emit({ diagnostic: diagnostic(error), status: 'failed', type: 'scheduled' });
+        if (hasListeners()) emit({ diagnostic: diagnostic(error), status: 'failed', type: 'scheduled' });
         throw error;
       }
     },
-    tap(handler, options) {
-      if (options?.signal?.aborted) return () => undefined;
-      const observer = (event: AuthEvent): void => handler(event);
-      const unsubscribe = (): void => {
-        tappers.delete(observer);
-        options?.signal?.removeEventListener('abort', unsubscribe);
-      };
-      tappers.add(observer);
-      options?.signal?.addEventListener('abort', unsubscribe, { once: true });
-      return unsubscribe;
-    },
+    tap,
   };
 }

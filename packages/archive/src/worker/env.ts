@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, customFetch } from 'jose';
 import type { D1Like } from '../_server/d1';
 import { ApiError } from '../_server/http';
+import { validateExactOrigin, validateTransportUrl } from '../_server/origin';
 
 /**
  * Worker configuration. Every value the worker trusts comes from the validated Env —
@@ -50,10 +51,6 @@ export interface AuthIssuerServiceBinding {
   fetch(request: Request): Promise<Response>;
 }
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
-
-const isLoopback = (url: URL): boolean => LOOPBACK_HOSTS.has(url.hostname);
-
 // Configuration faults never name the offending field — the response must not
 // leak Env names or framework details, only a generic temporary unavailability.
 const configError = (field: string): ApiError =>
@@ -67,24 +64,10 @@ const requireVar = (env: ArchiveWorkerEnv, name: string): string => {
   return value;
 };
 
-const requireUrl = (raw: string, name: string): URL => {
-  try {
-    return new URL(raw);
-  } catch {
-    throw configError(name);
-  }
-};
-
 /** Validates one trusted endpoint URL against the environment's transport rules. */
-const validateUrl = (url: URL, appEnv: AppEnv, name: string): URL => {
-  // No embedded credentials or fragments can ever be part of a trusted endpoint.
-  if (url.username !== '' || url.password !== '' || url.hash !== '') throw configError(name);
-  if (appEnv === 'local') {
-    // Loopback HTTP is permitted only in local development.
-    if (url.protocol !== 'http:' || !isLoopback(url)) throw configError(name);
-    return url;
-  }
-  if (url.protocol !== 'https:' || isLoopback(url)) throw configError(name);
+const validateUrl = (raw: string, appEnv: AppEnv, name: string): URL => {
+  const url = validateTransportUrl(raw, appEnv);
+  if (url === null) throw configError(name);
   return url;
 };
 
@@ -94,12 +77,9 @@ const validateUrl = (url: URL, appEnv: AppEnv, name: string): URL => {
  * Local permits loopback HTTP; production requires non-loopback HTTPS.
  */
 const validateOrigin = (raw: string, appEnv: AppEnv, name: string): string => {
-  if (raw === 'null' || raw === '*') throw configError(name);
-  const url = validateUrl(requireUrl(raw, name), appEnv, name);
-  if (url.pathname !== '/' || url.search !== '') throw configError(name);
-  const canonical = url.origin;
-  if (canonical !== raw) throw configError(name);
-  return canonical;
+  const origin = validateExactOrigin(raw, appEnv);
+  if (origin === null) throw configError(name);
+  return origin;
 };
 
 const flag = (raw: string, name: string): boolean => {
@@ -140,8 +120,8 @@ export function apiConfig(env: ArchiveWorkerEnv): ApiConfig {
 
   // The issuer URL is validated for transport/safety but kept as the exact
   // configured string for JWT claim matching.
-  validateUrl(requireUrl(requireVar(env, 'JWT_ISSUER'), 'JWT_ISSUER'), appEnv, 'JWT_ISSUER');
-  const jwksUrl = validateUrl(requireUrl(requireVar(env, 'JWT_JWKS_URL'), 'JWT_JWKS_URL'), appEnv, 'JWT_JWKS_URL');
+  validateUrl(requireVar(env, 'JWT_ISSUER'), appEnv, 'JWT_ISSUER');
+  const jwksUrl = validateUrl(requireVar(env, 'JWT_JWKS_URL'), appEnv, 'JWT_JWKS_URL');
   const audience = requireVar(env, 'JWT_AUDIENCE');
 
   const origins = new Set(

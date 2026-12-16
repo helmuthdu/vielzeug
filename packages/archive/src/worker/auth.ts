@@ -1,16 +1,10 @@
-import { errors, type JWTPayload, jwtVerify } from 'jose';
+import { errors } from 'jose';
 import { ApiError, sessionToken, unauthenticated } from '../_server/http';
+import { SESSION_JWT_CLOCK_TOLERANCE_SECONDS, type VerifiedSessionClaims, verifySessionJwt } from '../_server/jwt';
 import { serviceRequest } from '../_server/service';
-import {
-  ARCHIVE_OPERATOR_ROLE,
-  archiveErrorResponseSchema,
-  archiveOkSchema,
-  isWellFormedText,
-  OPERATOR_SESSION_MAX_AGE_SECONDS,
-  SESSION_MAX_AGE_SECONDS,
-} from '../contract';
+import { archiveErrorResponseSchema, archiveOkSchema } from '../contract';
 import type { ApiConfig, ArchiveWorkerEnv } from './env';
-import { SQL } from './sql';
+import { databaseCall, SQL } from './sql';
 
 /**
  * Session authentication. The Worker trusts exactly one source: the archive_session
@@ -37,9 +31,7 @@ export interface Session {
   subject: VerifiedSubject;
 }
 
-const JWT_MAX_AGE_SECONDS = SESSION_MAX_AGE_SECONDS;
-export const JWT_CLOCK_TOLERANCE_SECONDS = 5;
-const SUBJECT_MAX_CHARS = 256;
+export const JWT_CLOCK_TOLERANCE_SECONDS = SESSION_JWT_CLOCK_TOLERANCE_SECONDS;
 
 const authUnavailable = (): ApiError => new ApiError(503, 'auth-unavailable', 'Sign-in is currently unavailable.');
 
@@ -58,18 +50,14 @@ export async function verifySession(
   const token = sessionToken(request);
   if (token === null) return null;
 
-  let payload: JWTPayload;
+  let claims: VerifiedSessionClaims;
   try {
-    const result = await jwtVerify(token, config.jwks, {
-      algorithms: ['RS256'],
+    claims = await verifySessionJwt(token, config.jwks, {
       audience: config.audience,
-      clockTolerance: JWT_CLOCK_TOLERANCE_SECONDS,
       issuer: config.issuer,
-      maxTokenAge: JWT_MAX_AGE_SECONDS,
-      requiredClaims: ['sub', 'iss', 'aud', 'iat', 'exp', 'sessionVersion'],
     });
-    payload = result.payload;
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     // Provider faults are 503: a JWKS outage must never read as a signed-out user.
     if (
       error instanceof errors.JWKSTimeout ||
@@ -84,42 +72,13 @@ export async function verifySession(
     // Network fetch failures surface outside the JOSE error family.
     throw authUnavailable();
   }
-  const subject = payload.sub;
-  const issuer = payload.iss;
-  const iat = payload.iat;
-  const roles = payload.roles;
-  if (!Number.isSafeInteger(payload.sessionVersion) || (payload.sessionVersion as number) < 0) throw unauthenticated();
-  // Least authority: a malformed roles claim grants nothing, and operator authority
-  // only ever comes from this verified, audience- and issuer-checked token.
-  const operator = Array.isArray(roles) && roles.includes(ARCHIVE_OPERATOR_ROLE);
-  // Malformed subjects must reject outright: lone surrogates/control characters
-  // could otherwise collapse distinct claims into the same stored identity.
-  if (
-    typeof subject !== 'string' ||
-    subject.length === 0 ||
-    subject.length > SUBJECT_MAX_CHARS ||
-    !isWellFormedText(subject)
-  ) {
-    throw unauthenticated();
-  }
-  if (typeof issuer !== 'string') throw unauthenticated();
-  // A token claiming to be issued in the future beyond clock tolerance is a claims failure.
-  if (typeof iat === 'number' && iat * 1000 > Date.now() + JWT_CLOCK_TOLERANCE_SECONDS * 1000) {
-    throw unauthenticated();
-  }
-  if (
-    operator &&
-    (typeof iat !== 'number' ||
-      typeof payload.exp !== 'number' ||
-      payload.exp - iat > OPERATOR_SESSION_MAX_AGE_SECONDS ||
-      Date.now() / 1000 - iat > OPERATOR_SESSION_MAX_AGE_SECONDS + JWT_CLOCK_TOLERANCE_SECONDS)
-  )
-    throw unauthenticated();
+  const { issuer, operator, subject } = claims;
 
   // Only a previously tombstoned principal can bypass live validation to finish
   // partial erasure. Its profile cannot be re-created while the tombstone lives.
   const erasureRetry =
-    allowErasureRetry && (await env.DB.prepare(SQL.revokedSubject).bind(issuer, subject, Date.now()).first()) !== null;
+    allowErasureRetry &&
+    (await databaseCall(() => env.DB.prepare(SQL.revokedSubject).bind(issuer, subject, Date.now()).first())) !== null;
   if (!erasureRetry) {
     try {
       await serviceRequest(
@@ -142,14 +101,18 @@ export async function verifySession(
       throw authUnavailable();
     }
   }
-  if (!allowErasureRetry) {
-    const revoked = await env.DB.prepare(SQL.revokedSubject).bind(issuer, subject, Date.now()).first();
-    if (revoked !== null) throw unauthenticated();
-  }
-  const row = await env.DB.prepare(SQL.publisher).bind(issuer, subject).first<{
-    display_name: string;
-    id: string;
-  }>();
+  const [revoked, row] = await Promise.all([
+    allowErasureRetry
+      ? Promise.resolve(null)
+      : databaseCall(() => env.DB.prepare(SQL.revokedSubject).bind(issuer, subject, Date.now()).first()),
+    databaseCall(() =>
+      env.DB.prepare(SQL.publisher).bind(issuer, subject).first<{
+        display_name: string;
+        id: string;
+      }>(),
+    ),
+  ]);
+  if (revoked !== null) throw unauthenticated();
   return {
     operator,
     publisher: row === null ? null : { displayName: row.display_name, id: row.id },

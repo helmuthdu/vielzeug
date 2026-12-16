@@ -1,9 +1,19 @@
+import { ApiError } from '../_server/http';
+
 /**
  * The runtime SQL the package-owned migration (`packages/archive/migrations/`) must
  * serve. The collection dimension is data (`collection` column, `publication_tags`),
  * never DDL. The migration also stamps the storage schema (`archive_schema_meta`,
  * equal to `ARCHIVE_SCHEMA_VERSION`), which health reads back.
  */
+
+export async function databaseCall<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (cause) {
+    throw new ApiError(500, 'internal', 'The service is not available.', { cause, diagnostic: { kind: 'database' } });
+  }
+}
 
 /** SQL is centralized so every mutation's ownership and no-op predicates are reviewable. */
 export const SQL = {
@@ -16,12 +26,14 @@ export const SQL = {
     SELECT ?, ?, 'remove', collection, id, ? FROM publications WHERE id = ? AND collection = ?`,
   deletePublisher: `DELETE FROM publishers WHERE id = ?`,
   deleteSubjectPublisher: `DELETE FROM publishers WHERE issuer = ? AND subject = ?`,
+  expireRequestForKey: `DELETE FROM publication_requests
+    WHERE owner_id = ? AND collection = ? AND client_key = ? AND expires_at <= ?`,
   expireRequests: `DELETE FROM publication_requests WHERE expires_at <= ?`,
   expireRevocations: `DELETE FROM revoked_subjects WHERE expires_at <= ?`,
   hidePublication: `UPDATE publications SET hidden_at = ?
     WHERE id = ? AND collection = ? AND hidden_at IS NULL`,
   insertLike: `INSERT INTO likes(publication_id, publisher_id, created_at)
-    SELECT id, ?, ? FROM publications WHERE id = ? AND hidden_at IS NULL
+    SELECT id, ?, ? FROM publications WHERE id = ? AND collection = ? AND hidden_at IS NULL
     ON CONFLICT(publication_id, publisher_id) DO NOTHING`,
   insertPublication: `INSERT INTO publications(
       id, owner_id, collection, client_key, schema_version, content_version, payload_json,
@@ -45,7 +57,7 @@ export const SQL = {
     ) SELECT ?, ?, ?, ?, p.id, ?, ? FROM publications p
     WHERE p.owner_id = ? AND p.collection = ? AND p.client_key = ? AND p.content_hash = ?
     ON CONFLICT(owner_id, collection, client_key) DO NOTHING`,
-  likeState: `SELECT p.id, p.like_count, EXISTS(SELECT 1 FROM likes l WHERE l.publication_id = p.id AND l.publisher_id = ?) AS liked FROM publications p WHERE p.id = ? AND p.hidden_at IS NULL`,
+  likeState: `SELECT p.id, p.like_count, EXISTS(SELECT 1 FROM likes l WHERE l.publication_id = p.id AND l.publisher_id = ?) AS liked FROM publications p WHERE p.id = ? AND p.collection = ? AND p.hidden_at IS NULL`,
   ownPublications: `SELECT p.*, u.display_name AS author_name
     FROM publications p JOIN publishers u ON u.id = p.owner_id
     WHERE p.owner_id = ? AND p.collection = ? ORDER BY p.published_at DESC, p.id DESC LIMIT ?`,
@@ -62,7 +74,7 @@ export const SQL = {
   publisher: `SELECT id, display_name, created_at FROM publishers WHERE issuer = ? AND subject = ?`,
   publisherById: `SELECT id FROM publishers WHERE id = ?`,
   removeLike: `DELETE FROM likes WHERE publication_id = ? AND publisher_id = ?
-    AND EXISTS (SELECT 1 FROM publications p WHERE p.id = likes.publication_id AND p.hidden_at IS NULL)`,
+    AND EXISTS (SELECT 1 FROM publications p WHERE p.id = likes.publication_id AND p.collection = ? AND p.hidden_at IS NULL)`,
   removePublication: `DELETE FROM publications WHERE id = ? AND owner_id = ?`,
   removePublicationAny: `DELETE FROM publications WHERE id = ? AND collection = ?`,
   renamePublisher: `UPDATE publishers SET display_name = ? WHERE id = ? AND display_name <> ?`,

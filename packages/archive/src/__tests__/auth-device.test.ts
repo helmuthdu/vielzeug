@@ -192,4 +192,20 @@ describe('device sign-in', () => {
     expect(h.sent).toHaveLength(0);
     h.db.sqlite.close();
   });
+
+  it('does not let /verify redeem the raw token embedded in a device-approval link', async () => {
+    const h = await harness();
+    const challenge = await sha256Hex(proof);
+    expect((await issuer.fetch(post('/device/sign-in', { challenge, email: 'sep@example.test' }), h.env)).status).toBe(
+      202,
+    );
+    const match = /device\/approve\?token=([A-Za-z0-9._-]+)/.exec(h.sent[0].text);
+    if (!match) throw new Error('Missing device approval link');
+    const payload = JSON.parse(atob(match[1].split('.')[1].replaceAll('-', '+').replaceAll('_', '/'))) as {
+      token: string;
+    };
+    expect((await issuer.fetch(verifyRequest(payload.token), h.env)).status).toBe(410);
+    expect((await issuer.fetch(post('/device/approve', { token: match[1] }), h.env)).status).toBe(204);
+    h.db.sqlite.close();
+  });
 });

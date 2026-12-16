@@ -111,4 +111,31 @@ describe('the package-owned migration', () => {
     for (const action of ARCHIVE_MODERATION_ACTIONS) expect(() => audit(action)).not.toThrow();
     expect(() => audit('unknown')).toThrow(/CHECK/);
   });
+
+  it('uses composite partial indexes for filtered entry lists without temp B-tree sorts', () => {
+    const { database } = setup();
+    const recentPlan = database
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT p.*, u.display_name AS author_name
+         FROM publications p JOIN publishers u ON u.id = p.owner_id
+         WHERE p.collection = ? AND p.hidden_at IS NULL AND p.filter_value IN (?)
+         ORDER BY p.published_at DESC, p.id DESC LIMIT 11`,
+      )
+      .all('fixture', 'alpha') as { detail: string }[];
+    expect(recentPlan.some((row) => row.detail.includes('publications_collection_filter_recent'))).toBe(true);
+    expect(recentPlan.some((row) => row.detail.includes('TEMP B-TREE'))).toBe(false);
+
+    const likedPlan = database
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT p.*, u.display_name AS author_name
+         FROM publications p JOIN publishers u ON u.id = p.owner_id
+         WHERE p.collection = ? AND p.hidden_at IS NULL AND p.filter_value IN (?)
+         ORDER BY p.like_count DESC, p.published_at DESC, p.id DESC LIMIT 11`,
+      )
+      .all('fixture', 'alpha') as { detail: string }[];
+    expect(likedPlan.some((row) => row.detail.includes('publications_collection_filter_liked'))).toBe(true);
+    expect(likedPlan.some((row) => row.detail.includes('TEMP B-TREE'))).toBe(false);
+  });
 });

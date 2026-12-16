@@ -91,16 +91,16 @@ function createStage(
 
 Creates a retained-mode stage: every layer owns a cached backing surface, is repainted only when dirty, and all layers are composited onto `canvas` in order each scheduled frame. The canvas backing store is sized `width × dpr` by `height × dpr`.
 
-| Parameter               | Type                                   | Description                                                            |
-| ----------------------- | -------------------------------------- | ---------------------------------------------------------------------- |
-| `canvas`                | `HTMLCanvasElement \| OffscreenCanvas` | Canvas the stage composites into (visible or transferred)              |
-| `options.width`         | `number`                               | CSS width in pixels; must be positive and finite                       |
-| `options.height`        | `number`                               | CSS height in pixels; must be positive and finite                      |
-| `options.dpr`           | `number?`                              | Device pixel ratio; defaults to `1`                                    |
+| Parameter               | Type                                   | Description                                                                                                                                             |
+| ----------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `canvas`                | `HTMLCanvasElement \| OffscreenCanvas` | Canvas the stage composites into (visible or transferred)                                                                                               |
+| `options.width`         | `number`                               | CSS width in pixels; must be positive and finite                                                                                                        |
+| `options.height`        | `number`                               | CSS height in pixels; must be positive and finite                                                                                                       |
+| `options.dpr`           | `number?`                              | Device pixel ratio; defaults to `1`                                                                                                                     |
 | `options.layers`        | `readonly StageLayerOptions[]`         | Layers in paint order, fixed at creation; duplicate ids throw. A layer's `onTransform` is `'repaint'` (default) or `'reuse'`, see [Usage](/stage/usage) |
-| `options.scheduler`     | `FrameScheduler?`                      | Injectable rAF scheduler for deterministic tests                       |
-| `options.createSurface` | `CreateSurface?`                       | Backing-surface factory; defaults to `OffscreenCanvas`/document canvas |
-| `options.background`    | `string \| null?`                      | Color cleared under the layers; defaults to transparent                |
+| `options.scheduler`     | `FrameScheduler?`                      | Injectable rAF scheduler for deterministic tests                                                                                                        |
+| `options.createSurface` | `CreateSurface?`                       | Backing-surface factory; defaults to `OffscreenCanvas`/document canvas                                                                                  |
+| `options.background`    | `string \| null?`                      | Color cleared under the layers; defaults to transparent                                                                                                 |
 
 **Returns:** `Stage` handle.
 
