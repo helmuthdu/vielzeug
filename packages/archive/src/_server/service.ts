@@ -6,9 +6,18 @@ export async function serviceRequest<T>(
 ): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const exchange = binding.fetch(new Request(request, { signal: controller.signal })).then((response) => {
+    if (controller.signal.aborted) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new Error('Service request timed out.');
+    }
+    return consume(response);
+  });
+  // Suppress unhandled rejection when the timeout wins Promise.race before fetch settles.
+  exchange.catch(() => undefined);
   try {
     return await Promise.race([
-      binding.fetch(new Request(request, { signal: controller.signal })).then(consume),
+      exchange,
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           controller.abort();

@@ -104,8 +104,10 @@ export async function readJsonBody(request: Request): Promise<unknown> {
   let total = 0;
   try {
     for (;;) {
+      const pendingRead = reader.read();
+      pendingRead.catch(() => undefined);
       const { done, value } = await Promise.race([
-        reader.read(),
+        pendingRead,
         new Promise<never>((_r, reject) => {
           timeoutId = setTimeout(
             () => reject(bodyTimeout()),

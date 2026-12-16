@@ -312,4 +312,44 @@ describe('anonymous list-only caching', () => {
       { diagnostic: { kind: 'cache' }, type: 'cache-error' },
     ]);
   });
+
+  it('rejects malformed publisherErase ids as 400 before rate limits or session checks', async () => {
+    const { env, worker, ctx } = setup();
+    const readLimit = vi.fn(async () => ({ success: true }));
+    env.READ_LIMIT = { limit: readLimit };
+    const response = await worker.fetch(
+      new Request(`http://localhost:5173/api/v1/publishers/${'-'.repeat(36)}`, { method: 'DELETE' }),
+      env,
+      ctx,
+    );
+    expect(response.status).toBe(400);
+    expect(readLimit).not.toHaveBeenCalled();
+  });
+
+  it('classifies D1 failures inside verifySession as database diagnostics', async () => {
+    const { env, worker, ctx, events } = setup();
+    const { privateKey, publicKey } = await generateKeyPair('RS256');
+    const jwk = await exportJWK(publicKey);
+    const config = apiConfig(env);
+    config.jwks = createRemoteJWKSet(new URL(env.JWT_JWKS_URL), {
+      [customFetch]: async () => Response.json({ keys: [{ ...jwk, alg: 'RS256', kid: 'k1', use: 'sig' }] }),
+    });
+    const token = await new SignJWT({ sessionVersion: 0 })
+      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+      .setIssuer(env.JWT_ISSUER)
+      .setAudience(env.JWT_AUDIENCE)
+      .setSubject('sub-db-fail')
+      .setIssuedAt()
+      .setExpirationTime('1h')
+      .sign(privateKey);
+    env.DB = {
+      ...env.DB,
+      prepare: () => {
+        throw new Error('D1_ERROR: simulated');
+      },
+    };
+    const response = await worker.fetch(req('/me', { cookie: `archive_session=${token}` }), env, ctx);
+    expect(response.status).toBe(500);
+    expect(events.at(-1)).toMatchObject({ diagnostic: { kind: 'database' }, status: 500 });
+  });
 });

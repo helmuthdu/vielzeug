@@ -53,7 +53,8 @@ CREATE TABLE publications (
 
 CREATE INDEX publications_collection_recent ON publications(collection, published_at DESC, id DESC);
 CREATE INDEX publications_collection_liked ON publications(collection, like_count DESC, published_at DESC, id DESC);
-CREATE INDEX publications_collection_filter ON publications(collection, filter_value);
+CREATE INDEX publications_collection_filter_recent ON publications(collection, filter_value, published_at DESC, id DESC) WHERE hidden_at IS NULL;
+CREATE INDEX publications_collection_filter_liked ON publications(collection, filter_value, like_count DESC, published_at DESC, id DESC) WHERE hidden_at IS NULL;
 CREATE INDEX publications_owner ON publications(owner_id, collection, published_at DESC, id DESC);
 
 CREATE TABLE publication_tags (

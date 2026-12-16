@@ -532,4 +532,92 @@ describe('issuer readiness', () => {
       expect(() => h.db.sqlite.prepare('UPDATE auth_users SET session_version = ?').run(value)).toThrow();
     }
   });
+
+  it('forwards cf-connecting-ip during production account erasure so catalog readLimit succeeds', async () => {
+    const h = await harness({
+      ALLOWED_ORIGINS: 'https://app.example.com',
+      APP_ENV: 'production',
+      AUTH_ISSUER: 'https://auth.example.com',
+      PUBLIC_ORIGIN: 'https://app.example.com',
+    });
+    const issuer = createAuthWorker();
+    const catalog = createArchiveWorker([fixtureCollection]);
+    const fixture = sqliteFixture();
+    closes.push(
+      () => h.db.sqlite.close(),
+      () => fixture.database.close(),
+    );
+    const env: ArchiveWorkerEnv = {
+      ALLOWED_ORIGINS: 'https://app.example.com',
+      APP_ENV: 'production',
+      AUTH_ISSUER_SERVICE: { fetch: (request) => issuer.fetch(request, h.env) },
+      DB: fixture.binding,
+      JWT_AUDIENCE: h.env.AUDIENCE,
+      JWT_ISSUER: h.env.AUTH_ISSUER,
+      JWT_JWKS_URL: 'https://auth.example.com/api/v1/auth/jwks.json',
+      LIKES_ENABLED: 'true',
+      PUBLISHING_ENABLED: 'true',
+      RATE_LIMIT_KEY_SECRET: 'p'.repeat(32),
+      READ_LIMIT: { limit: async () => ({ success: true }) },
+      WRITE_LIMIT: { limit: async () => ({ success: true }) },
+    };
+    const config = apiConfig(env);
+    config.jwks = createRemoteJWKSet(new URL('https://auth.example.com/api/v1/auth/jwks.json'), {
+      [customFetch]: async () => issuer.fetch(new Request('https://auth.example.com/api/v1/auth/jwks.json'), h.env),
+    });
+    h.env.AUTH_ARCHIVE = {
+      fetch: (request) => catalog.fetch(request, env, { waitUntil: () => undefined }),
+    };
+
+    const signIn = await issuer.fetch(
+      new Request('https://auth.example.com/api/v1/auth/sign-in', {
+        body: JSON.stringify({ email: 'prod@example.com' }),
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://app.example.com',
+          'x-archive-request': '1',
+        },
+        method: 'POST',
+      }),
+      h.env,
+    );
+    expect(signIn.status).toBe(202);
+    const verified = await issuer.fetch(
+      new Request('https://auth.example.com/api/v1/auth/verify', {
+        body: JSON.stringify({ token: lastLinkToken(h.sent) }),
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://app.example.com',
+          'x-archive-request': '1',
+        },
+        method: 'POST',
+      }),
+      h.env,
+    );
+    expect(verified.status).toBe(204);
+    const cookie = cookiePair(verified);
+    const subject = decodeJwt(cookie.split('=')[1]).sub ?? '';
+
+    const erased = await issuer.fetch(
+      new Request('https://auth.example.com/api/v1/auth/account', {
+        headers: {
+          'cf-connecting-ip': '203.0.113.10',
+          cookie,
+          origin: 'https://app.example.com',
+          [ACCOUNT_HEADER]: subject,
+          'x-archive-request': '1',
+        },
+        method: 'DELETE',
+      }),
+      h.env,
+    );
+    expect(erased.status).toBe(204);
+  });
+
+  it('rejects control-character and contract-invalid emails at sign-in', async () => {
+    const h = await setup();
+    for (const email of ['a\x00b@example.test', 'a@b.c', 'user#1@example.test']) {
+      expect((await h.issuer.fetch(signInRequest(email), h.authEnv)).status).toBe(400);
+    }
+  });
 });

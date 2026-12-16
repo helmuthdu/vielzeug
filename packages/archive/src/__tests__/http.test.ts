@@ -162,3 +162,30 @@ describe('preflight', () => {
     expect(response.status).toBe(403);
   });
 });
+
+describe('serviceRequest', () => {
+  it('does not leak an unhandled rejection when an aborted fetch rejects after timeout', async () => {
+    vi.useFakeTimers();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const { serviceRequest } = await import('../_server/service');
+      const binding = {
+        fetch: (req: Request) =>
+          new Promise<Response>((_resolve, reject) => {
+            req.signal.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      };
+      const pending = serviceRequest(binding, new Request('http://127.0.0.1/test'), async (r) => r.text());
+      const assertion = expect(pending).rejects.toThrow('Service request timed out.');
+      await vi.advanceTimersByTimeAsync(5000);
+      await assertion;
+      await Promise.resolve();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      vi.useRealTimers();
+    }
+  });
+});

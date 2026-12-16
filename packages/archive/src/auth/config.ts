@@ -1,3 +1,4 @@
+import { isEmail } from '@vielzeug/spell/predicates';
 import {
   type CryptoKey,
   calculateJwkThumbprint,
@@ -10,6 +11,7 @@ import {
 } from 'jose';
 import type { D1Like } from '../_server/d1';
 import type { ApiError } from '../_server/http';
+import { validateExactOrigin, validateTransportUrl } from '../_server/origin';
 import { AuthOperationError } from './errors';
 
 /** The send-email binding subset the issuer calls; the runtime's SendEmail satisfies it. */
@@ -97,13 +99,10 @@ const APP_NAME_MAX = 64;
 // 2048-bit RSA modulus: 256 bytes, 342 base64url characters unpadded.
 const MIN_MODULUS_CHARS = 342;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const PRIVATE_RSA_MEMBERS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'] as const;
 
 export const isWellFormedEmail = (value: string): boolean =>
-  value.length <= EMAIL_MAX &&
-  value === value.toLowerCase() &&
-  /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/.test(value);
+  value.length <= EMAIL_MAX && value === value.toLowerCase() && isEmail(value);
 
 const requireString = (value: unknown): string => {
   if (typeof value !== 'string' || value.length === 0) throw configError();
@@ -117,25 +116,16 @@ const requireBinding = (value: unknown, method: string): void => {
 
 /** Transport rules: local is loopback HTTP only, production is non-loopback HTTPS; no credentials or fragments. */
 const validateUrl = (raw: string, appEnv: AuthAppEnv): URL => {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw configError();
-  }
-  if (url.username !== '' || url.password !== '' || url.hash !== '') throw configError();
-  const loopback = LOOPBACK_HOSTS.has(url.hostname);
-  if (appEnv === 'local' ? url.protocol !== 'http:' || !loopback : url.protocol !== 'https:' || loopback) {
-    throw configError();
-  }
+  const url = validateTransportUrl(raw, appEnv);
+  if (url === null) throw configError();
   return url;
 };
 
 /** An exact canonical origin: scheme + host (+port), no path, query, wildcard or `null`. */
 const validateOrigin = (raw: string, appEnv: AuthAppEnv): string => {
-  const url = validateUrl(raw, appEnv);
-  if (url.pathname !== '/' || url.search !== '' || url.origin !== raw) throw configError();
-  return url.origin;
+  const origin = validateExactOrigin(raw, appEnv);
+  if (origin === null) throw configError();
+  return origin;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;

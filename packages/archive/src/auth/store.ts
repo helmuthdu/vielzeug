@@ -151,24 +151,27 @@ export function revokeSessions(
 
 export async function authReadiness(db: D1Like): Promise<number | null> {
   return databaseOperation(async () => {
-    const columns = {
-      auth_link_budget: ['user_id', 'window_start', 'sent'],
-      auth_schema_meta: ['id', 'applied'],
-      auth_sign_in_budget: ['id', 'window_start', 'admitted'],
-      auth_tokens: ['token_hash', 'user_id', 'expires_at', 'redeemed_at'],
-      auth_users: ['id', 'email', 'created_at', 'last_sign_in_at', 'session_version'],
-    } as const;
-    for (const [table, expected] of Object.entries(columns)) {
-      const actual = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
-      if (!expected.every((name) => actual.results?.some((column) => column.name === name))) return null;
+    const columns = [
+      ['auth_link_budget', ['user_id', 'window_start', 'sent']],
+      ['auth_schema_meta', ['id', 'applied']],
+      ['auth_sign_in_budget', ['id', 'window_start', 'admitted']],
+      ['auth_tokens', ['token_hash', 'user_id', 'expires_at', 'redeemed_at']],
+      ['auth_users', ['id', 'email', 'created_at', 'last_sign_in_at', 'session_version']],
+    ] as const;
+    const [tableInfos, triggers, stamp] = await Promise.all([
+      Promise.all(columns.map(([table]) => db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>())),
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name IN ('auth_token_redeemed', 'auth_sessions_revoked')",
+        )
+        .all<{ name: string }>(),
+      db.prepare('SELECT applied FROM auth_schema_meta WHERE id = 1').first<{ applied: number }>(),
+    ]);
+    for (let i = 0; i < columns.length; i++) {
+      const actual = tableInfos[i];
+      if (!columns[i][1].every((name) => actual.results?.some((column) => column.name === name))) return null;
     }
-    const triggers = await db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name IN ('auth_token_redeemed', 'auth_sessions_revoked')",
-      )
-      .all<{ name: string }>();
     if (triggers.results?.length !== 2) return null;
-    const stamp = await db.prepare('SELECT applied FROM auth_schema_meta WHERE id = 1').first<{ applied: number }>();
     await db
       .prepare(`SELECT u.id, u.email, u.created_at, u.last_sign_in_at, u.session_version,
       t.token_hash, t.user_id, t.expires_at, t.redeemed_at,

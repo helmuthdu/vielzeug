@@ -1,3 +1,4 @@
+import { isUuid } from '@vielzeug/spell/predicates';
 import type { ArchiveExecutionContext } from '../_server/execution';
 import {
   ApiError,
@@ -8,7 +9,7 @@ import {
   queryParams,
   toErrorResponse,
 } from '../_server/http';
-import { UUID_RE } from '../_server/uuid';
+import { createTapRegistry } from '../_server/tap';
 import type { ArchiveCollection } from '../collection';
 import { ARCHIVE_LIMITS, type ArchiveErrorCode, archiveHealthSchema, PUBLISHER_HEADER } from '../contract';
 import { ArchiveDefinitionError, ArchiveDerivationError } from '../errors';
@@ -319,7 +320,7 @@ const withCors = (response: Response, request: Request, config: ApiConfig): Resp
 function requireExpectedPublisher(request: Request, session: Session, exempt: boolean): void {
   if (exempt || session.publisher === null) return;
   const expected = request.headers.get(PUBLISHER_HEADER);
-  if (expected === null || !UUID_RE.test(expected)) {
+  if (expected === null || !isUuid(expected)) {
     throw new ApiError(400, 'bad-request', 'The request is not valid.');
   }
   if (expected !== session.publisher.id) {
@@ -366,9 +367,10 @@ export function createArchiveWorker<E extends ArchiveWorkerEnv>(
     if (match === null) throw new ApiError(404, 'not-found', 'No such route.');
     if (!match.methods.includes(method)) throw notAllowed();
 
-    // A malformed entry id is the same class of client bug: it answers 400 before
-    // any rate-limit spend, session verification or auth state.
-    if (ID_SEGMENT_ROUTES.has(match.id) && !UUID_RE.test(match.segments[1] ?? '')) throw badRequest();
+    // A malformed entry or publisher id is the same class of client bug: it answers 400
+    // before any rate-limit spend, session verification or auth state.
+    if (ID_SEGMENT_ROUTES.has(match.id) && !isUuid(match.segments[1] ?? '')) throw badRequest();
+    if (match.id === 'publisherErase' && !isUuid(match.segments[0] ?? '')) throw badRequest();
 
     // Health sits deliberately outside the rate-limit and session pipelines: uptime
     // probes must never burn the anonymous read budget or couple to authentication,
@@ -550,17 +552,7 @@ export function createArchiveWorker<E extends ArchiveWorkerEnv>(
     }
   }
 
-  const tappers = new Set<(event: ArchiveEvent) => void>();
-  const emit = (event: ArchiveEvent): void => {
-    if (tappers.size === 0) return;
-    for (const tapper of tappers) {
-      try {
-        tapper(event);
-      } catch {
-        // Observability must never affect the Worker.
-      }
-    }
-  };
+  const { emit, tap } = createTapRegistry<ArchiveEvent>();
 
   return {
     async fetch(request: Request, env: E, ctx: ArchiveExecutionContext): Promise<Response> {
@@ -625,16 +617,6 @@ export function createArchiveWorker<E extends ArchiveWorkerEnv>(
       }
     },
 
-    tap(handler, options) {
-      const signal = options?.signal;
-      if (signal?.aborted) return () => {};
-      const off = () => {
-        tappers.delete(handler);
-        signal?.removeEventListener('abort', off);
-      };
-      tappers.add(handler);
-      signal?.addEventListener('abort', off, { once: true });
-      return off;
-    },
+    tap,
   };
 }
