@@ -1,7 +1,14 @@
 # Change Log - @vielzeug/archive
 
-This log was last generated on Fri, 11 Dec 2026 04:09:52 GMT and should not be manually modified.
+This log was last generated on Wed, 16 Dec 2026 07:49:43 GMT and should not be manually modified.
 
+## 26.12.2
+
+Wed, 16 Dec 2026 07:49:43 GMT
+
+### Patches
+
+- Harden archive auth erasure, shared server primitives, and catalog D1 paths from security review.
 ## 26.12.1
 
 Fri, 11 Dec 2026 04:09:52 GMT

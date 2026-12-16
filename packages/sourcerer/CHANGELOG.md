@@ -1,7 +1,14 @@
 # Change Log - @vielzeug/sourcerer
 
-This log was last generated on Fri, 11 Dec 2026 04:09:52 GMT and should not be manually modified.
+This log was last generated on Wed, 16 Dec 2026 07:49:43 GMT and should not be manually modified.
 
+## 26.12.2
+
+Wed, 16 Dec 2026 07:49:43 GMT
+
+### Patches
+
+- chore: align with CalVer lockstep trains: no code change this train
 ## 26.12.1
 
 Fri, 11 Dec 2026 04:09:52 GMT
