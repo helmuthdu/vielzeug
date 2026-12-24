@@ -155,8 +155,8 @@ export function createWorkerStage<Scene = unknown>(
     get disposed() {
       return disposed;
     },
-    invalidate(layerId) {
-      command({ layerId, type: 'invalidate' });
+    invalidate(layerId, invalidateOptions) {
+      command({ layerId, options: invalidateOptions, type: 'invalidate' });
     },
     ready,
     resize(size: Size, nextDpr?: number) {

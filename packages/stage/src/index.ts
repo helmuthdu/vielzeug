@@ -9,6 +9,7 @@ export {
   type StageBlobOptions,
   type StageController,
   type StageFrameInfo,
+  type StageInvalidateOptions,
   type StageLayerOptions,
   type StageOptions,
   type StageSurface,

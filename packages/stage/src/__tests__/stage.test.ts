@@ -581,4 +581,306 @@ describe('createStage', () => {
       expect(stage.render().repainted).toContain('ground');
     });
   });
+
+  describe('paint as a generator', () => {
+    /** A layer of two passes that take 8 ms each, so a frame at rest has room for both and a moving one for one. */
+    function makeSteppedStage(options: { onTransform?: 'reuse'; passes?: number } = {}) {
+      const canvas = makeCanvas();
+      const surfaces: FakeSurface[] = [];
+      let clock = 0;
+      let queued: ((time: number) => void) | null = null;
+      const world = { content: 'old' };
+      const passes: string[] = [];
+      const ended: string[] = [];
+      const placeholder = vi.fn();
+      const stage = createStage(canvas, {
+        createSurface: (w, h) => {
+          const surface = makeSurface(w, h);
+          surfaces.push(surface);
+          return surface;
+        },
+        height: 100,
+        layers: [
+          {
+            id: 'land',
+            onTransform: options.onTransform,
+            *paint() {
+              const { content } = world;
+              try {
+                for (let pass = 1; pass <= (options.passes ?? 4); pass += 1) {
+                  passes.push(`${content} ${pass}`);
+                  clock += 8;
+                  yield;
+                }
+              } finally {
+                ended.push(content);
+              }
+            },
+            placeholder,
+          },
+          { id: 'tokens', paint: () => {} },
+        ],
+        scheduler: {
+          cancelFrame: () => {
+            queued = null;
+          },
+          now: () => clock,
+          requestFrame: (callback) => {
+            queued = callback;
+            return 1;
+          },
+        },
+        width: 200,
+      });
+      /** Runs the frame that is due, `ms` after the last one. */
+      const frame = (ms = 16): void => {
+        clock += ms;
+        const due = queued;
+        queued = null;
+        due?.(clock);
+      };
+      const settle = (): void => {
+        for (let count = 0; queued && count < 50; count += 1) frame();
+      };
+      /** The surfaces the last composite drew, bottom first. */
+      const onShow = (): FakeSurface[] => {
+        const { calls } = canvas.ctx;
+        const from = calls.map((call) => call.name).lastIndexOf('clearRect');
+        return calls
+          .slice(from)
+          .filter((call) => call.name === 'drawImage')
+          .map((call) => call.args[0] as FakeSurface);
+      };
+      return {
+        canvas,
+        ended,
+        frame,
+        idle: () => queued === null,
+        onShow,
+        passes,
+        placeholder,
+        settle,
+        stage,
+        surfaces,
+        world,
+      };
+    }
+
+    it('spreads the painting over frames and shows the placeholder until the bitmap is whole', () => {
+      const { frame, idle, onShow, passes, placeholder, settle, stage, surfaces } = makeSteppedStage();
+      stage.invalidate();
+
+      frame(200);
+      expect(passes).toEqual(['old 1', 'old 2']);
+      expect(placeholder).toHaveBeenCalledTimes(1);
+      expect(onShow()).not.toContain(surfaces[0]);
+
+      frame();
+      expect(passes).toEqual(['old 1', 'old 2', 'old 3', 'old 4']);
+      settle();
+      expect(onShow()).toContain(surfaces[0]);
+      expect(placeholder).toHaveBeenCalledTimes(1);
+      expect(idle()).toBe(true);
+    });
+
+    it('leaves the canvas alone in a frame that only takes the painting further', () => {
+      const { canvas, frame, stage } = makeSteppedStage({ passes: 8 });
+      stage.invalidate();
+      frame(200);
+      canvas.ctx.calls.length = 0;
+      frame();
+      expect(canvas.ctx.calls).toEqual([]);
+    });
+
+    it('keeps the last whole bitmap on show while the next one is painted, then releases it', () => {
+      const { frame, onShow, settle, stage, surfaces } = makeSteppedStage();
+      stage.invalidate();
+      settle();
+      const first = surfaces[0] as FakeSurface;
+
+      stage.invalidate('land');
+      frame();
+      expect(onShow()).toContain(first);
+      settle();
+      expect(onShow()).not.toContain(first);
+      expect(first.width).toBe(0);
+    });
+
+    it('starts over when it is invalidated halfway, and ends the generator it drops', () => {
+      const { ended, frame, passes, settle, stage, world } = makeSteppedStage();
+      stage.invalidate();
+      frame(200);
+      world.content = 'new';
+      stage.invalidate('land');
+      settle();
+      expect(passes).toEqual(['old 1', 'old 2', 'new 1', 'new 2', 'new 3', 'new 4']);
+      expect(ended).toEqual(['old', 'new']);
+    });
+
+    it('reports the layer as repainted once, in the frame that finishes it', () => {
+      const { frame, passes, stage } = makeSteppedStage();
+      stage.invalidate();
+      frame(200);
+      expect(passes).toHaveLength(2);
+      expect(stage.render().repainted).toEqual(['land']);
+      expect(stage.render().repainted).toEqual([]);
+    });
+
+    it('finishes in one go on a synchronous render()', () => {
+      const { idle, onShow, passes, stage, surfaces } = makeSteppedStage({ passes: 20 });
+      stage.render();
+      expect(passes).toHaveLength(20);
+      expect(onShow()).toContain(surfaces[0]);
+      expect(idle()).toBe(true);
+    });
+
+    it('follows a moving transform bitmap by bitmap, with less of each frame, and paints anew at rest', () => {
+      const { canvas, frame, passes, placeholder, settle, stage } = makeSteppedStage();
+      stage.invalidate();
+      settle();
+      passes.length = 0;
+      placeholder.mockClear();
+
+      for (let x = 1; x <= 4; x += 1) {
+        stage.setTransform([1, 0, 0, 1, x * 10, 0]);
+        frame();
+        expect(passes).toHaveLength(x);
+      }
+      // The first bitmap stands in, moved along, over the placeholder for the strip it lacks.
+      expect(canvas.ctx.calls.filter((call) => call.name === 'setTransform').at(-2)?.args).toEqual([1, 0, 0, 1, 40, 0]);
+      expect(placeholder.mock.lastCall?.[1]).toMatchObject({ matrix: [1, 0, 0, 1, 40, 0], visibleRect: { x: -40 } });
+
+      canvas.ctx.calls.length = 0;
+      settle();
+      expect(passes.slice(-4)).toEqual(['old 1', 'old 2', 'old 3', 'old 4']);
+      // At rest the bitmap is painted for this very view, so nothing moves it.
+      expect(canvas.ctx.calls.filter((call) => call.name === 'setTransform').at(-1)?.args).toEqual([1, 0, 0, 1, 0, 0]);
+    });
+
+    it("moves a finished bitmap without painting while it serves the view with onTransform: 'reuse'", () => {
+      const { frame, passes, placeholder, settle, stage } = makeSteppedStage({ onTransform: 'reuse' });
+      stage.invalidate();
+      settle();
+      passes.length = 0;
+      placeholder.mockClear();
+
+      stage.setTransform([1, 0, 0, 1, 10, 0]);
+      frame();
+      frame();
+      expect(passes).toEqual([]);
+      settle();
+      expect(passes).toHaveLength(4);
+      expect(placeholder).not.toHaveBeenCalled();
+    });
+
+    it('keeps the old bitmap at its place and size after a change of dpr', () => {
+      const { canvas, frame, settle, stage, surfaces } = makeSteppedStage();
+      stage.invalidate();
+      settle();
+      canvas.ctx.calls.length = 0;
+      stage.resize({ height: 100, width: 200 }, 2);
+      frame();
+      const { calls } = canvas.ctx;
+      const draw = calls.findIndex((call) => call.args[0] === surfaces[0]);
+      expect(calls[draw - 1]?.args).toEqual([2, 0, 0, 2, 0, 0]);
+      settle();
+      expect(surfaces.at(-1)).toMatchObject({ height: 200, width: 400 });
+    });
+
+    it('does not paint again for a resize to the same size', () => {
+      const { onShow, passes, settle, stage, surfaces } = makeSteppedStage();
+      stage.invalidate();
+      settle();
+      stage.resize({ height: 100, width: 200 }, 1);
+      settle();
+      expect(passes).toHaveLength(4);
+      expect(onShow()).toContain(surfaces[0]);
+    });
+
+    it('forgets the finished bitmap on invalidate() with discard', () => {
+      const { frame, onShow, placeholder, settle, stage, surfaces } = makeSteppedStage();
+      stage.invalidate();
+      settle();
+      placeholder.mockClear();
+      stage.invalidate('land', { discard: true });
+      frame();
+      expect(onShow()).not.toContain(surfaces[0]);
+      expect(surfaces[0]?.width).toBe(0);
+      expect(placeholder).toHaveBeenCalledTimes(1);
+    });
+
+    it('never shows the bitmap of a generator that throws, and tries again when asked', () => {
+      const canvas = makeCanvas();
+      const { flush, scheduler } = makeScheduler();
+      let broken = true;
+      const stage = createStage(canvas, {
+        createSurface: makeSurface,
+        height: 100,
+        layers: [
+          {
+            id: 'land',
+            *paint() {
+              yield;
+              if (broken) throw new Error('no art');
+            },
+          },
+        ],
+        scheduler,
+        width: 200,
+      });
+      expect(() => stage.render()).toThrow('no art');
+      expect(canvas.ctx.calls.some((call) => call.name === 'drawImage')).toBe(false);
+      broken = false;
+      stage.invalidate('land');
+      flush();
+      expect(canvas.ctx.calls.some((call) => call.name === 'drawImage')).toBe(true);
+    });
+
+    it('finishes a pending bitmap before a blob export, and paints a region export whole', async () => {
+      const { canvas, frame, passes, stage } = makeSteppedStage();
+      canvas.toBlob = (callback) => callback(new Blob(['png']));
+      stage.invalidate();
+      frame(200);
+      await stage.toBlob();
+      expect(passes).toHaveLength(4);
+      await stage.toBlob({ region: { height: 10, width: 10, x: 0, y: 0 }, scale: 1 });
+      expect(passes).toHaveLength(8);
+    });
+
+    it('ends the generator and releases both bitmaps on dispose', () => {
+      const { ended, frame, idle, settle, stage, surfaces } = makeSteppedStage();
+      stage.invalidate();
+      settle();
+      ended.length = 0;
+      stage.invalidate('land');
+      frame();
+      stage.dispose();
+      expect(ended).toEqual(['old']);
+      expect(surfaces.every((surface) => surface.width === 0)).toBe(true);
+      expect(idle()).toBe(true);
+    });
+
+    it('can be disposed from within its own painting', () => {
+      const canvas = makeCanvas();
+      const { scheduler } = makeScheduler();
+      const stage = createStage(canvas, {
+        createSurface: makeSurface,
+        height: 100,
+        layers: [
+          {
+            id: 'land',
+            *paint() {
+              yield;
+              stage.dispose();
+              yield;
+            },
+          },
+        ],
+        scheduler,
+        width: 200,
+      });
+      expect(stage.render().repainted).toEqual([]);
+      expect(stage.disposed).toBe(true);
+    });
+  });
 });

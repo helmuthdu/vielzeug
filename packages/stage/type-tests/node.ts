@@ -8,6 +8,7 @@ import {
   type StageController,
   StageError,
   type StageFrameInfo,
+  type StageInvalidateOptions,
   type StageOptions,
   StageUnsupportedError,
 } from '@vielzeug/stage';
@@ -35,6 +36,17 @@ const options: StageOptions & Readonly<{ height: number; width: number }> = {
         ctx.fillRect(frame.visibleRect.x, frame.visibleRect.y, 1, 1);
       },
     },
+    {
+      id: 'land',
+      onTransform: 'reuse',
+      *paint(ctx, frame) {
+        ctx.fillRect(frame.visibleRect.x, frame.visibleRect.y, 1, 1);
+        yield;
+      },
+      placeholder: (ctx, { visibleRect }) => ctx.fillRect(visibleRect.x, visibleRect.y, 1, 1),
+    },
+    // A painter that happens to return a value is still painted in one go.
+    { id: 'count', paint: () => 1 },
   ],
   scheduler,
   width: 400,
@@ -44,6 +56,8 @@ const stage: Stage = createStage(canvas, options);
 stage.resize(size, 2);
 stage.setTransform(matrix);
 stage.invalidate('tiles');
+const discard: StageInvalidateOptions = { discard: true };
+stage.invalidate('land', discard);
 const info: StageFrameInfo = stage.render(0);
 void info;
 const rect: Rect = stage.visibleRect;

@@ -92,8 +92,8 @@ describe('createWorkerStage', () => {
     stage.dispose();
   });
 
-  test('protocol version is 2 for region/scale blob options', () => {
-    expect(STAGE_WORKER_PROTOCOL).toBe(2);
+  test('protocol version is 3 for invalidate options', () => {
+    expect(STAGE_WORKER_PROTOCOL).toBe(3);
   });
 
   test('toBlob forwards region and scale options unchanged', async () => {

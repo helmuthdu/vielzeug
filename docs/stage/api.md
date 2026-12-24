@@ -52,6 +52,22 @@ type StageSurface = {
 };
 type CreateSurface = (width: number, height: number) => StageSurface;
 
+type StageLayerOptions = Readonly<{
+  id: string;
+  /** Draws the layer; a generator is painted over several frames. */
+  paint:
+    | ((ctx: CanvasRenderingContext2D, frame: PaintContext) => void)
+    | ((ctx: CanvasRenderingContext2D, frame: PaintContext) => Generator<void, void>);
+  /** Stands in where a layer painted by a generator has no finished bitmap yet. */
+  placeholder?: (ctx: CanvasRenderingContext2D, frame: PaintContext) => void;
+  onTransform?: 'repaint' | 'reuse';
+}>;
+
+type StageInvalidateOptions = Readonly<{
+  /** Also forget the finished bitmap of a layer painted by a generator. */
+  discard?: boolean;
+}>;
+
 /** Options for `toBlob()`: blob encoding plus an optional world-space crop and density. */
 type StageBlobOptions = Readonly<{
   type?: string;
@@ -67,7 +83,7 @@ type StageBlobOptions = Readonly<{
 type StageController = Readonly<{
   resize: (size: Size, dpr?: number) => void;
   setTransform: (matrix: Matrix) => void;
-  invalidate: (layerId?: string) => void;
+  invalidate: (layerId?: string, options?: StageInvalidateOptions) => void;
   toBlob: (options?: StageBlobOptions) => Promise<Blob>;
   dispose: () => void;
   readonly disposed: boolean;
@@ -128,6 +144,10 @@ stage.invalidate('scene');
 | `matrix`, `width`, `height`, `dpr`, `canvas` | Current configuration                                                                  |
 
 `toBlob()` flushes a pending frame before rasterizing, so it always exports the current frame. Paint callbacks receive a context whose transform is `dpr × matrix`, so they draw in world units. Clear and reset with `ctx.setTransform(1, 0, 0, 1, 0, 0)` only if you must paint in device pixels.
+
+### Layers painted in steps
+
+When a layer's `paint` is a generator, the stage runs it for at most 12 ms per frame (4 ms while the transform changes), shared by all such layers, into a second bitmap that goes on show when the generator ends. `invalidate()` starts an unfinished bitmap over; `invalidate(id, { discard: true })` also forgets the finished one, so `placeholder` stands in at once. `render()`, `toBlob()`, and region exports run the generator to its end. `StageFrameInfo.repainted` lists the layer in the frame that finishes it. If the generator throws, its bitmap is dropped and the layer stays dirty. See [Painting in Steps](/stage/usage#painting-in-steps).
 
 ### `toBlob(options?)`
 

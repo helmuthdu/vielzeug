@@ -42,7 +42,7 @@ canvas.addEventListener('wheel', (event) => {
 });
 ```
 
-`setTransform()` invalidates every layer — the cached world-space surfaces are no longer valid at the new transform. Compositing stays cheap (one `drawImage` per layer); only the paint callbacks re-run.
+`setTransform()` invalidates every layer painted in one go — the cached world-space surfaces are no longer valid at the new transform. Compositing stays cheap (one `drawImage` per layer); only the paint callbacks re-run.
 
 For a layer that is costly to paint and depends only on the world, set `onTransform: 'reuse'`. The stage then paints it with a margin around the view and moves that bitmap while the transform changes, so a pan costs one `drawImage`. It paints the layer again once the transform has been still for a moment, or as soon as the view leaves the bitmap or zooms well past it. `invalidate()` still repaints it on the next frame, and `render()` and `toBlob()` always use a fresh paint.
 
@@ -65,6 +65,40 @@ stage.invalidate('tokens'); // only the tokens layer repaints next frame
 ```
 
 Invalidations within one frame coalesce into a single scheduled frame. Call `stage.render()` to force a synchronous repaint (useful in tests).
+
+## Painting in Steps
+
+A layer that takes longer than a frame to draw freezes the page each time it repaints. Write its `paint` as a generator and `yield` wherever it may pause:
+
+```ts
+const stage = createStage(canvas, {
+  width: 800,
+  height: 600,
+  layers: [
+    {
+      id: 'terrain',
+      onTransform: 'reuse',
+      *paint(ctx, { visibleRect }) {
+        for (const tile of tilesIn(visibleRect)) {
+          drawTile(ctx, tile);
+          yield;
+        }
+      },
+      placeholder: (ctx, { visibleRect }) => drawFlatTiles(ctx, visibleRect),
+    },
+  ],
+});
+```
+
+The stage then paints up to 12 ms of it per frame (4 ms while the transform changes) into a second bitmap, and puts that bitmap on show in one go when the generator ends. Until then the last finished bitmap stays on the canvas, moved and scaled to follow the transform. The stage can only stop at a `yield`, so keep each step to a few milliseconds.
+
+- `placeholder` stands in where there is no finished bitmap: before the first one, and past the edges of the last one while the view moves. It is drawn straight onto the canvas under the layer, so keep it cheap.
+- `invalidate()` drops an unfinished bitmap and starts over: invalidate only when the content really changed, because a layer invalidated every frame never finishes.
+- `invalidate(id, { discard: true })` also forgets the finished bitmap, for content that must leave the screen at once.
+- `render()` and `toBlob()` finish the layer before they return.
+- The generator's own first and last lines tell when painting begins and when it is whole. If the stage drops it halfway, its `finally` blocks run.
+
+Everything the generator reads can change between two steps; read what must not change before the first `yield`.
 
 ## Resize and DPR Changes
 
@@ -171,6 +205,7 @@ Notes:
 
 - Keep per-layer paint callbacks cheap and cull with `frame.visibleRect`; the stage caches the result, so cost is paid once per invalidation, not per frame.
 - Put rarely-changing content (tile grids, backgrounds) on lower layers so pointer-driven changes only repaint upper layers.
+- Paint a layer that cannot be made cheap in steps, with a generator, and give it a layer of its own.
 - Dispose the stage when the view unmounts: `using stage = createStage(...)` or `stage.dispose()`. Disposal cancels scheduled frames and releases every backing surface.
 - Treat `StageUnsupportedError` as a hard capability gap (feature-detect or surface it to the user); there is deliberately no fallback path.
 - In worker mode, invalidate only the layers a scene message changed — `onScene` runs on every forwarded payload.

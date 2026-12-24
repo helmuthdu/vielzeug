@@ -88,7 +88,7 @@ export function serveStage<Scene = unknown>(
         return;
       }
       case 'invalidate': {
-        stage?.invalidate(message.layerId);
+        stage?.invalidate(message.layerId, message.options);
         return;
       }
       case 'scene': {
