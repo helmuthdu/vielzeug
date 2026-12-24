@@ -2,6 +2,20 @@
   "entries": [
     {
       "comments": {
+        "minor": [
+          {
+            "author": "agent@vielzeug",
+            "comment": "feat: paint a costly layer over several frames when its paint is a generator, with a placeholder and invalidate(id, { discard })",
+            "commit": "a77ae238d5c1d57d4df5c19446ed0e33e513c1dd"
+          }
+        ]
+      },
+      "date": "Thu, 24 Dec 2026 03:43:29 GMT",
+      "tag": "@vielzeug/stage_v26.12.3",
+      "version": "26.12.3"
+    },
+    {
+      "comments": {
         "patch": [
           {
             "author": "release-train",

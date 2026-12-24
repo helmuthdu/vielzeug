@@ -1,6 +1,6 @@
 {
   "name": "@vielzeug/palette",
-  "version": "26.12.2",
+  "version": "26.12.3",
   "description": "Color parsing, conversion, mixing, and contrast for design tools",
   "repository": {
     "type": "git",

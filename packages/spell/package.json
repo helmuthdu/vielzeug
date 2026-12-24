@@ -1,6 +1,6 @@
 {
   "name": "@vielzeug/spell",
-  "version": "26.12.2",
+  "version": "26.12.3",
   "description": "Zero-dependency schema validation with Standard Schema interoperability",
   "repository": {
     "type": "git",

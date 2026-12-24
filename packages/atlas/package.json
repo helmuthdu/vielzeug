@@ -1,6 +1,6 @@
 {
   "name": "@vielzeug/atlas",
-  "version": "26.12.2",
+  "version": "26.12.3",
   "description": "Spatial math, camera, and indexing primitives for 2D canvases",
   "repository": {
     "type": "git",

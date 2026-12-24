@@ -1,7 +1,14 @@
 # Change Log - @vielzeug/rune
 
-This log was last generated on Wed, 16 Dec 2026 07:49:43 GMT and should not be manually modified.
+This log was last generated on Thu, 24 Dec 2026 03:43:29 GMT and should not be manually modified.
 
+## 26.12.3
+
+Thu, 24 Dec 2026 03:43:29 GMT
+
+### Patches
+
+- chore: align with CalVer lockstep trains: no code change this train
 ## 26.12.2
 
 Wed, 16 Dec 2026 07:49:43 GMT
